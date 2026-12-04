@@ -21,6 +21,12 @@ public:
     return &*symbols_.insert(name).first;
   }
 
+  // Query without interning an unknown name.
+  const Symbol *find(const std::string &name) const {
+    auto found = symbols_.find(name);
+    return found == symbols_.end() ? nullptr : &*found;
+  }
+
 private:
   // Rehashing preserves element addresses. Names are never erased.
   std::unordered_set<Symbol> symbols_;

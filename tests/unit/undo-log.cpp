@@ -90,4 +90,42 @@ int main() {
     transaction.commit();
   }
   assert(owned.size() == 2 && *owned[0] == 9 && *owned[1] == 10);
+
+  // Observed actions keep the same reverse ordering as ordinary actions.
+  auto target = make_shared<int>(0);
+  {
+    UndoLog::Transaction transaction(log);
+    log.record(weak_ptr{target}, [](int &field) noexcept {
+      assert(field == 1);
+      field = 0;
+    });
+    *target = 1;
+    log.record(weak_ptr{target}, [](int &field) noexcept {
+      assert(field == 2);
+      field = 1;
+    });
+    *target = 2;
+  }
+  assert(*target == 0);
+
+  // An undo callback must not keep its observed target alive.
+  weak_ptr<int> observer = target;
+  {
+    UndoLog::Transaction transaction(log);
+    log.record(observer, [](int &) noexcept {
+      assert(false && "expired target action ran");
+    });
+    target.reset();
+    assert(observer.expired());
+  }
+
+  target = make_shared<int>(7);
+  {
+    UndoLog::Transaction transaction(log);
+    log.record(weak_ptr{target}, [](int &) noexcept {
+      assert(false && "committed observed action ran");
+    });
+    transaction.commit();
+  }
+  assert(*target == 7);
 }

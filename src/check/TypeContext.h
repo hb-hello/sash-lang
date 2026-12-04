@@ -3,7 +3,7 @@
 
 #include "Bindings.h"
 #include "ProgramElem.h"
-#include "Scope.h"
+#include "Scopes.h"
 #include "Symbol.h"
 #include "Type.h"
 
@@ -30,7 +30,7 @@ class CompoundStmt;
  * provides session-long ownership; raw pointers do not enforce that last
  * use at compile time. Runtime invocation storage belongs to EvalContext.
  *
- * Checking and scope-publication policy remain stubs in TypeContext.C.
+ * Language-specific checking and visibility remain stubs in TypeContext.C.
  */
 class TypeContext {
 private:
@@ -38,7 +38,7 @@ private:
   SymbolStore symbols_;
   TypeStore types_{undo_};
   BindingsStore bindings_{undo_};
-  ScopeStack<Bindings> scopes_;
+  ScopeStack scopes_{undo_};
   bool alwaysReturns_ = false;
 
 public:
@@ -49,6 +49,9 @@ public:
   TypeContext &operator=(const TypeContext &) = delete;
 
   // Shared journal for type and binding mutations.
+
+  // ensure all data structues for which undo actions are recorded - outlast the
+  // transaction.
   UndoLog &undoLog() { return undo_; }
   TypeStore &types() { return types_; }
   const TypeStore &types() const { return types_; }
@@ -57,8 +60,8 @@ public:
   BindingsStore &bindings() { return bindings_; }
   // For entering and exiting scopes. Declare and look up names through the
   // members below, which apply sash's rules.
-  ScopeStack<Bindings> &scopes() { return scopes_; }
-  const ScopeStack<Bindings> &scopes() const { return scopes_; }
+  ScopeStack &scopes() { return scopes_; }
+  const ScopeStack &scopes() const { return scopes_; }
 
   // --- Names -------------------------------------------------------------
   // Declares a name with a fresh, context-owned collection of attributes.
@@ -74,7 +77,9 @@ public:
   // Reserved names (the built-ins, in the outermost scope) cannot be
   // assigned, used as a parameter, or defined as a fun or cmd.
   bool isReserved(const string &name) const {
-    return scopes_.lookupIn(0, name) != nullptr;
+    const Symbol *symbol = symbols_.find(name);
+    return symbol && scopes_.depth() != 0 &&
+           scopes_.lookupIn(0, symbol) != nullptr;
   }
 
   // --- Returns -----------------------------------------------------------

@@ -6,8 +6,8 @@
 #include <stdexcept>
 
 /*
- * Stubs: every function throws until it is written. The comments in each
- * say what it does, one step more detailed than TypeContext.h.
+ * Checking policy is still stubbed below. Declaration storage and the
+ * session accessor are implemented.
  */
 
 namespace {
@@ -25,16 +25,18 @@ TypeContext::TypeContext() {
   notYet("TypeContext::TypeContext");
 }
 
-Bindings *TypeContext::declare([[maybe_unused]] const string &name) {
-  // Reject a duplicate in the current scope before allocating. Intern name
-  // with symbols_.insert, allocate through bindings_.make, and publish the
-  // association in the current scope. Persistent scope changes must be
-  // journaled; temporary scopes must not leave callbacks to destroyed tables.
-  notYet("TypeContext::declare");
+Bindings *TypeContext::declare(const string &name) {
+  const Symbol *symbol = symbols_.insert(name);
+  if (scopes_.lookupLocal(symbol))
+    return nullptr;
+  Bindings *bindings = bindings_.make();
+  scopes_.insert(symbol, bindings);
+  return bindings;
 }
 
 Bindings *TypeContext::lookup([[maybe_unused]] const string &name,
                               [[maybe_unused]] bool *hidden) const {
+  // Resolve symbols_.find(name), returning nullptr for an unknown name.
   // Walk scopes from inner to outer, querying checker attributes to apply
   // the language's visibility rules. After crossing a DEFINITION boundary,
   // hide enclosing variables until GLOBAL, but keep functions and commands

@@ -2,6 +2,7 @@
 #define SASH_UNDO_LOG_H
 
 #include <functional>
+#include <memory>
 #include <type_traits>
 #include <unordered_map>
 #include <utility>
@@ -35,9 +36,10 @@ using namespace std;
  * - Undo targets must remain alive, at stable addresses, until their undo
  *   actions execute or are discarded. Capturing references to elements of
  *   a growing vector is unsafe; heap objects owned by unique_ptrs are stable.
- * - Temporary scopes/ASTs destroyed before rollback must not be captured
- *   by undo actions. Either leave their private state unlogged, keep them
- *   alive through rollback, or arrange their lifetime through the journal.
+ * - For targets that may disappear early, record(weakTarget, action) skips
+ *   restoration after destruction. Use it only when destroying the target
+ *   already makes that undo unnecessary. Ordinary record, assign, insert,
+ *   and append retain the stable-lifetime requirement above.
  * - Undo actions must not throw, append records, or start transactions.
  *   Restoration should not allocate. Rollback during exception unwinding
  *   must be safe; a throwing undo action is a programming error.
@@ -67,6 +69,21 @@ public:
   // the original size and pop only when the append actually succeeded.
   // Captured old values must be independent of later changes to the target.
   void record(function<void()> undo);
+
+  // Observe the actual storage being modified, without extending its
+  // lifetime. The action receives the live target at rollback, or is
+  // skipped if it has expired. Other captured references must still obey
+  // the ordinary lifetime contract. Requires an active transaction, just
+  // like record(action); commit discards the callback without invoking it.
+  template <class T, class Action>
+  void record(weak_ptr<T> target, Action action) {
+    static_assert(is_nothrow_invocable_v<Action &, T &>,
+                  "Undo actions must not throw");
+    record([target = move(target), action = move(action)]() mutable noexcept {
+      if (auto alive = target.lock())
+        action(*alive);
+    });
+  }
 
   // Save the field's old value, register its inverse, then replace it.
   // Outside a transaction, simply assign without recording anything.
