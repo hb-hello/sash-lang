@@ -1,0 +1,4 @@
+cmd f(a)
+   argv = ["x"]
+end
+f one

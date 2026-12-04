@@ -1,0 +1,5 @@
+if (true) then
+   fun f()
+      return 1
+   end
+fi

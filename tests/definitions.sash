@@ -1,0 +1,13 @@
+fun fact(n)
+   if (n <= 1) then
+      return 1
+   fi
+   return n * (fact (n - 1))
+end
+if ((fact 5) == 120) then
+   /bin/echo recursion
+fi
+cmd greet(name)
+   /bin/echo name
+end
+greet hello

@@ -1,0 +1,15 @@
+x = [1]
+y = x
+(push y 2)
+if ((len x) == 1 && (len y) == 2) then
+   /bin/echo copied
+fi
+d = {"a": 1}
+(insert d "b" 2)
+if ((at d "b") == 2) then
+   /bin/echo dictionary
+fi
+s = "a" ++ "b"
+if (s == "ab") then
+   /bin/echo string
+fi

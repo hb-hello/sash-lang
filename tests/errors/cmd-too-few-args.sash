@@ -1,0 +1,4 @@
+cmd f(a, b)
+   return 0
+end
+f one

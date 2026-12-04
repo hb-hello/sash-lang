@@ -1,0 +1,4 @@
+x = "persist"
+if /bin/true then; /bin/echo x; fi
+fun id(n); return n; end
+if ((id 2) == 2) then; /bin/echo inline; fi

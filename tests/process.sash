@@ -1,0 +1,8 @@
+/bin/echo pipe | /usr/bin/tr a-z A-Z
+/bin/echo line > output.txt
+/bin/cat < output.txt
+captured = $(/bin/echo captured)
+if (captured == "captured") then
+   /bin/echo capture
+fi
+/bin/false || /bin/echo recovered

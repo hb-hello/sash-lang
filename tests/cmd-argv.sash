@@ -1,0 +1,57 @@
+# Named parameters and argv see the same arguments.
+cmd named(a)
+   if ((len argv) == 3) then
+      /bin/echo three
+   fi
+   if ((at argv 0) == a) then
+      /bin/echo first
+   fi
+   /bin/echo (a ++ (at argv 2))
+end
+named one two three
+
+# No named parameters: any number of arguments, walked through argv.
+cmd each()
+   i = 0
+   while (i < (len argv)) do
+      /bin/echo (at argv i)
+      i = i + 1
+   done
+end
+each a b c
+each
+
+# A command's exit code can come from argv.
+cmd nargs()
+   return len argv
+end
+nargs && /bin/echo none
+nargs x y || /bin/echo some
+
+# A copy of argv is an ordinary variable and may be changed.
+cmd copy(a)
+   xs = argv
+   (push xs "extra")
+   /bin/echo (at xs 1)
+   xs = ["replaced"]
+   /bin/echo (at xs 0)
+end
+copy one
+
+# A nested command has its own argv.
+cmd outer(a)
+   cmd inner()
+      /bin/echo (at argv 0)
+   end
+   inner (at argv 1)
+   /bin/echo a
+end
+outer one two
+
+# Outside commands argv is an ordinary name; a command's own argv hides it.
+argv = "global"
+cmd shadow()
+   /bin/echo (at argv 0)
+end
+shadow local
+/bin/echo argv

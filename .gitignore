@@ -1,10 +1,12 @@
-# Build output (generated parser, lexer and sashcheck)
 /build/
 
-# Local working folders
+# clangd: compile flags 
+/compile_commands.json
+/.cache/
+
+# Local working folders and files
 /archive/
 /interim/
 /project/
 /tools/
-
 /run-project.sh
