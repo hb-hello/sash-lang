@@ -5,6 +5,8 @@
 /.cache/
 
 # Local working folders and files
+/docs/
+/reference/
 /archive/
 /interim/
 /project/

@@ -12,6 +12,8 @@ CPPFLAGS = $(addprefix -I,$(SRC_DIRS)) -I$(BUILD)
 SOURCES = $(foreach d,$(SRC_DIRS),$(wildcard $(d)/*.C))
 HEADERS = $(foreach d,$(SRC_DIRS),$(wildcard $(d)/*.h))
 GENERATED = $(BUILD)/parser.cpp $(BUILD)/lexer.cpp
+UNIT_TESTS = $(patsubst tests/unit/%.cpp,$(BUILD)/tests/unit/%,\
+                       $(wildcard tests/unit/*.cpp))
 
 # The whole program is one g++ command that compiles every source, so running
 # that command under bear rewrites compile_commands.json (for clangd) with every
@@ -24,7 +26,7 @@ else
 RUN_CXX = $(CXX)
 endif
 
-.PHONY: all test clean
+.PHONY: all test test-unit clean
 
 all: $(BUILD)/sashcheck
 
@@ -43,6 +45,18 @@ $(BUILD):
 
 test: $(BUILD)/sashcheck
 	bash tests/run-tests.sh ./$(BUILD)/sashcheck tests
+
+# Each unit test supplies main(); list its implementation dependencies here.
+$(BUILD)/tests/unit/undo-log: src/common/UndoLog.C
+
+$(BUILD)/tests/unit/%: tests/unit/%.cpp $(HEADERS) | $(BUILD)/tests/unit
+	$(CXX) $(CXXFLAGS) $(CPPFLAGS) -UNDEBUG -o $@ $(filter %.cpp %.C,$^)
+
+$(BUILD)/tests/unit:
+	mkdir -p $@
+
+test-unit: $(UNIT_TESTS)
+	@set -e; for test in $(UNIT_TESTS); do "./$$test"; echo "$$test passed"; done
 
 clean:
 	rm -rf $(BUILD)

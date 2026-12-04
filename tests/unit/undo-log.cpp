@@ -5,9 +5,7 @@
 #include <stdexcept>
 #include <string>
 
-// Run with:
-// g++ -std=c++20 -Wall -Wextra -Werror -Isrc/common tests/unit/undo-log.cpp
-//     src/common/UndoLog.C -o /tmp/undo-log-test && /tmp/undo-log-test
+// Run with: make test-unit
 
 struct CopyFailure {
   CopyFailure() = default;
