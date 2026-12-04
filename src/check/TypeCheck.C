@@ -62,8 +62,9 @@ const Type *ValueExpr::typeCheck([[maybe_unused]] TypeContext &ctx) {
 }
 
 const Type *VarExpr::typeCheck([[maybe_unused]] TypeContext &ctx) {
-  // A name used as a value. If ctx.lookupAs<VarInfo>(name) finds a
-  // variable, its type (shared, not instantiated). Otherwise the name must
+  // A name used as a value. Resolve ctx.lookup(name) and query its
+  // attributes. For a variable, use its shared type without instantiation.
+  // Otherwise the name must
   // be a function, and a bare function name is a call with no arguments:
   // checkCall(this, {}, loc, ctx). checkCall reports a name that is not
   // visible at all, or a command, or a hidden variable of an enclosing
@@ -96,15 +97,15 @@ const Type *InvocationExpr::typeCheck([[maybe_unused]] TypeContext &ctx) {
   // checkCall(callee, args, loc, ctx), which:
   //   1. finds the function: ctx.lookup(name); nothing visible is
   //      "undefined name" (or the hidden-variable message if lookup
-  //      reported one), a CmdInfo is "is a command; commands cannot be used
-  //      in expressions", a VarInfo is "is a variable, not a function";
-  //   2. gets this call's function type: BuiltinInfo::callType for a
+  //      reported one), command bindings is "is a command; commands cannot be used
+  //      in expressions", variable bindings is "is a variable, not a function";
+  //   2. gets this call's function type: BuiltinChecks::callType for a
   //      built-in, else ctx.types().instantiate(scheme);
   //   3. checks the count: arity must equal the number of arguments
   //      ("'f' expects 2 arguments, found 1");
   //   4. checks each argument with checkValue and expects it to match its
   //      parameter ("argument 2 of 'f'");
-  //   5. for a built-in, BuiltinInfo::checkArgs (after the count, so a
+  //   5. for a built-in, BuiltinChecks::checkArgs (after the count, so a
   //      missing argument is reported as a count);
   //   6. returns the function type's result.
   notYet("InvocationExpr::typeCheck");
@@ -163,11 +164,11 @@ void AssignStmt::typeCheck([[maybe_unused]] TypeContext &ctx) {
   // 2. rejectReserved(target name).
   // 3. ctx.lookup(name):
   //    - nothing visible (including a hidden variable of an enclosing
-  //      definition): declare<VarInfo>(name, target loc, the value's type)
-  //      in the current scope;
-  //    - a FunInfo or CmdInfo: error "cannot assign to function/command";
-  //    - a readOnly VarInfo (argv): error "variable '<name>' is read-only";
-  //    - a VarInfo: expect the value's type to match the variable's ("the
+  //      definition): ctx.declare(name) in the current scope; attach variable,
+  //      source-location, and type attributes;
+  //    - function bindings or command bindings: error "cannot assign to function/command";
+  //    - read-only variable bindings (argv): error "variable '<name>' is read-only";
+  //    - variable bindings: expect the value's type to match the variable's ("the
   //      value assigned to '<name>'").
   notYet("AssignStmt::typeCheck");
 }
@@ -235,18 +236,18 @@ void FunDefStmt::typeCheck([[maybe_unused]] TypeContext &ctx) {
   //    b. declare the name in the enclosing scope with that type,
   //       monomorphic, so the body can call itself and recursive calls
   //       share one type. rejectReserved first. If the current scope
-  //       already has the name (scopes().lookupLocal): a FunInfo is
-  //       redefined by giving it the new scheme and location (earlier
-  //       uses keep the old one); any other kind is "already defined as a
-  //       <kind> in this scope";
-  //    c. a DEFINITION scope Guard with the FunInfo as owner; declare each
-  //       parameter as a VarInfo (rejectReserved; declare returning
-  //       nullptr means "duplicate parameter");
+  //       already has the name (scopes().lookupLocal): a function gets a new
+  //       Bindings collection with the new scheme and location (earlier
+  //       uses keep the old collection); any other kind is
+  //       "already defined as a <kind> in this scope";
+  //    c. a DEFINITION scope Guard with the function bindings as owner;
+  //       declare each parameter with variable attributes (rejectReserved;
+  //       declare returning nullptr means "duplicate parameter");
   //    d. check the body with alwaysReturns reset; if it does not always
   //       return, "not every path through function '<name>' ends with a
   //       return".
   // 3. After the block (the level back to the enclosing one): the
-  //    FunInfo's scheme = ctx.types().generalize(type).
+  //    scheme attribute is updated through the journal to generalize(type).
   // setAlwaysReturns(false): defining a function returns nothing.
   notYet("FunDefStmt::typeCheck");
 }
@@ -254,12 +255,12 @@ void FunDefStmt::typeCheck([[maybe_unused]] TypeContext &ctx) {
 void CmdDefStmt::typeCheck([[maybe_unused]] TypeContext &ctx) {
   // Like FunDefStmt, with these differences:
   //   - every parameter is a String and the result int (an exit code), so
-  //     the type is String * ... -> int and never generalized; the symbol
-  //     is a CmdInfo;
+  //     the type is String * ... -> int and never generalized; attach
+  //     command attributes to the declaration.
   //   - a parameter named argv is an error ("'argv' is reserved in
   //     commands");
-  //   - after the parameters, declare argv: a readOnly VarInfo of type
-  //     List(String) holding every argument of the call;
+  //   - after the parameters, declare argv with read-only variable
+  //     attributes and type List(String), holding every argument;
   //   - return is optional, so there is no missing-return check.
   notYet("CmdDefStmt::typeCheck");
 }
@@ -269,8 +270,8 @@ void CmdDefStmt::typeCheck([[maybe_unused]] TypeContext &ctx) {
 
 void PrimitiveCmd::typeCheck([[maybe_unused]] TypeContext &ctx) {
   // The head:
-  //   - a VarExpr naming a visible command (ctx.lookupAs<CmdInfo>): a call
-  //     of it; it needs at least one argument per named parameter
+  //   - a VarExpr whose resolved bindings have command attributes: a call
+  //     of that command; it needs at least one argument per named parameter
   //     ("command 'c' expects at least 2 arguments, found 1"), and any
   //     extra ones reach argv;
   //   - any other VarExpr: an external command, even if it names a

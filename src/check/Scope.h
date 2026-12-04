@@ -85,7 +85,7 @@ public:
   // the scopes that stay open for the stack's whole life (BUILTINS,
   // GLOBAL) use enter() directly.
   //    {
-  //       ScopeStack<SymInfo>::Guard scope(ctx.scopes(), ScopeKind::BLOCK);
+  //       ScopeStack<Bindings>::Guard scope(ctx.scopes(), ScopeKind::BLOCK);
   //       body->typeCheck(ctx);
   //    }
   class Guard {

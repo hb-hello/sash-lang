@@ -3,6 +3,7 @@
 
 #include <functional>
 #include <type_traits>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -101,6 +102,30 @@ public:
     record([&values]() noexcept { values.pop_back(); });
     try {
       values.push_back(move(value));
+    } catch (...) {
+      actions_.pop_back();
+      throw;
+    }
+  }
+
+  // Insert without replacing an existing key. Rollback erases only entries
+  // inserted by this transaction. The map must stay alive at a stable
+  // address; its hash, equality, and element destructors must not throw
+  // during erase. Rehashing is safe: undo captures a key, not an iterator.
+  // A failed insertion removes its unused undo record.
+  template <class Key, class Value, class Hash, class Equal, class Alloc>
+  bool insert(unordered_map<Key, Value, Hash, Equal, Alloc> &values,
+              type_identity_t<Key> key, type_identity_t<Value> value) {
+    if (values.find(key) != values.end())
+      return false;
+    if (!active())
+      return values.try_emplace(move(key), move(value)).second;
+    record([&values, key]() noexcept { values.erase(key); });
+    try {
+      bool inserted = values.try_emplace(move(key), move(value)).second;
+      if (!inserted)
+        actions_.pop_back();
+      return inserted;
     } catch (...) {
       actions_.pop_back();
       throw;

@@ -5,7 +5,7 @@ YACC = bison
 
 # Sources live in one folder per phase; everything generated goes in build/.
 # Each folder is on the include path, so #include "Ast.h" works anywhere.
-SRC_DIRS = src/common src/syntax src/check src/eval
+SRC_DIRS = src/common src/context src/syntax src/check src/eval
 BUILD = build
 CPPFLAGS = $(addprefix -I,$(SRC_DIRS)) -I$(BUILD)
 
@@ -48,6 +48,7 @@ test: $(BUILD)/sashcheck
 
 # Each unit test supplies main(); list its implementation dependencies here.
 $(BUILD)/tests/unit/undo-log: src/common/UndoLog.C
+$(BUILD)/tests/unit/bindings: src/common/UndoLog.C
 
 $(BUILD)/tests/unit/%: tests/unit/%.cpp $(HEADERS) | $(BUILD)/tests/unit
 	$(CXX) $(CXXFLAGS) $(CPPFLAGS) -UNDEBUG -o $@ $(filter %.cpp %.C,$^)

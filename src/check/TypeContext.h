@@ -1,6 +1,7 @@
 #ifndef SASH_TYPE_CONTEXT_H
 #define SASH_TYPE_CONTEXT_H
 
+#include "Bindings.h"
 #include "ProgramElem.h"
 #include "Scope.h"
 #include "Symbol.h"
@@ -15,37 +16,29 @@ using namespace std;
 class CompoundStmt;
 
 /*
- * State threaded through typeCheck: the checker's environment. It owns the
- * types (TypeStore), the symbols (SymbolStore) and the stack of open scopes,
- * which points into the symbols, and adds sash's naming rules (declare,
- * lookup) and error reporting.
+ * Owns the checking session's journal, interned names, types, and bindings.
+ * Scopes only borrow bindings; closing a scope does not destroy them.
+ * Member order destroys scopes and bindings before their types and names,
+ * and keeps the journal alive until all of its clients are destroyed.
  *
- * Where the checker is needs no state of its own: the scope stack has it.
- * The innermost DEFINITION scope's owner is the fun or cmd being checked
- * (its symbol gives the return type and whether it is a command), a LOOP
- * scope before it means a loop, and the current scope's kind says whether a
- * definition may appear here. The queries over that live with the checks
- * that use them, in TypeCheck.C. Entering a definition raises the type
- * level (types().enterLevel()) before its parameter types are made, and the
- * level is restored after its scope is exited.
+ * New bindings and attribute insertions participate in the shared journal.
+ * Names are retained even after failed checks: interning is not a semantic
+ * declaration. Committed bindings live for the entire context lifetime.
  *
- * The AST refers to symbols, and symbols to types, so a TypeContext must
- * outlive every use of a checked program, evaluation included.
- * checkContext() is the one that lives that long.
+ * AST/evaluator references borrow this storage. Their use and any active
+ * transaction must finish before the context is destroyed. checkContext()
+ * provides session-long ownership; raw pointers do not enforce that last
+ * use at compile time. Runtime invocation storage belongs to EvalContext.
  *
- * After a check, the open scopes are only the outermost ones, BUILTINS and
- * GLOBAL, so a later input can be checked against the same context. That
- * holds after a failed check too, as long as scopes and levels are entered
- * through ScopeStack::Guard and TypeStore::LevelGuard, which close them as
- * the error is thrown. What a failed check declared in GLOBAL, and the type
- * bindings it made, do stay.
+ * Checking and scope-publication policy remain stubs in TypeContext.C.
  */
 class TypeContext {
 private:
   UndoLog undo_;
-  TypeStore types_{undo_};
   SymbolStore symbols_;
-  ScopeStack<SymInfo> scopes_;
+  TypeStore types_{undo_};
+  BindingsStore bindings_{undo_};
+  ScopeStack<Bindings> scopes_;
   bool alwaysReturns_ = false;
 
 public:
@@ -55,44 +48,29 @@ public:
   TypeContext(const TypeContext &) = delete;
   TypeContext &operator=(const TypeContext &) = delete;
 
-  // Shared journal; currently only TypeStore mutations participate.
+  // Shared journal for type and binding mutations.
   UndoLog &undoLog() { return undo_; }
   TypeStore &types() { return types_; }
   const TypeStore &types() const { return types_; }
+  SymbolStore &symbols() { return symbols_; }
   const SymbolStore &symbols() const { return symbols_; }
+  BindingsStore &bindings() { return bindings_; }
   // For entering and exiting scopes. Declare and look up names through the
   // members below, which apply sash's rules.
-  ScopeStack<SymInfo> &scopes() { return scopes_; }
-  const ScopeStack<SymInfo> &scopes() const { return scopes_; }
+  ScopeStack<Bindings> &scopes() { return scopes_; }
+  const ScopeStack<Bindings> &scopes() const { return scopes_; }
 
   // --- Names -------------------------------------------------------------
-  // Declares name in the current scope as a new Sym built from name and
-  // args, owned by symbols(), and returns it; nullptr, creating nothing,
-  // if that scope already declares name:
-  //    ctx.declare<VarInfo>(name, loc, type)
-  template <class Sym, class... Args>
-  Sym *declare(const string &name, Args &&...args) {
-    if (scopes_.lookupLocal(name) != nullptr)
-      return nullptr;
-    Sym *sym = symbols_.make<Sym>(name, forward<Args>(args)...);
-    sym->owner = scopes_.owner();
-    scopes_.declare(name, sym);
-    return sym;
-  }
-  // The visible declaration of name, or nullptr. (For the current scope
-  // alone, use scopes().lookupLocal.) Lookup walks outward from
-  // the current scope. Once it has left a DEFINITION scope, variables are
-  // hidden until it reaches GLOBAL: a fun or cmd sees only its own
-  // variables and the global ones. Functions and commands of every
-  // enclosing scope stay visible. If hidden is given, it reports whether
-  // name was skipped as such a hidden variable.
-  SymInfo *lookup(const string &name, bool *hidden = nullptr) const;
-  // The visible declaration of name if it is a Sym (VarInfo, FunInfo or
-  // CmdInfo), else nullptr, also when name is visible as another kind:
-  //    if (VarInfo *var = ctx.lookupAs<VarInfo>(name)) ...
-  template <class Sym> Sym *lookupAs(const string &name) const {
-    return dynamic_cast<Sym *>(lookup(name));
-  }
+  // Declares a name with a fresh, context-owned collection of attributes.
+  // Returns nullptr if the current scope already declares it. Consumers
+  // attach the attributes they need; this interface imposes no schema.
+  // Publication in a surviving scope must participate in the transaction.
+  Bindings *declare(const string &name);
+
+  // Resolves the visible collection of attributes. Language-specific
+  // visibility (including hidden enclosing variables) is checking policy.
+  Bindings *lookup(const string &name, bool *hidden = nullptr) const;
+
   // Reserved names (the built-ins, in the outermost scope) cannot be
   // assigned, used as a parameter, or defined as a fun or cmd.
   bool isReserved(const string &name) const {
@@ -114,10 +92,8 @@ public:
   [[noreturn]] void error(const SrcLoc &loc, const string &message) const;
 };
 
-// Prints every symbol except the built-ins, in order of declaration, each
-// with its kind, its type and the fun or cmd it belongs to, using one
-// TypePrinter for all of them. Types are live: print after checking to see
-// the final inferred types.
+// Prints declarations and their checker attributes, excluding built-ins.
+// Interned names alone carry no kind, type, or declaration information.
 void printSymbols(ostream &out, const TypeContext &ctx);
 
 // The context every program in this process is checked in: created on

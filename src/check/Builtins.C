@@ -9,9 +9,8 @@
  * Stubs: every function throws until it is written. The comments in each
  * say what it does, one step more detailed than Builtins.h.
  *
- * Each built-in is declared once, in declareBuiltins. One with a call rule
- * of its own is an object of a subclass below, which overrides a hook of
- * BuiltinInfo; the rest are plain BuiltinInfo.
+ * declareBuiltins attaches schemes and checking rules as independent
+ * attributes. Rules with special behavior override the hooks below.
  */
 
 namespace {
@@ -22,15 +21,12 @@ namespace {
 
 // push, pop, insert and remove change the container passed as their first
 // argument, so that argument must be somewhere the change can be kept.
-struct MutatingBuiltin : BuiltinInfo {
-  using BuiltinInfo::BuiltinInfo;
-
+struct MutatingBuiltin : BuiltinChecks {
   void checkArgs([[maybe_unused]] const vector<ExprNode *> &args,
                  [[maybe_unused]] TypeContext &ctx) const override {
     // Called after the arguments were checked against callType, so
     // args[0] exists (the argument count was already right). It must be a
-    // VarExpr that names a visible variable: ctx.lookupAs<VarInfo>(its
-    // name). Anything else (a literal, another call's result, a function
+    // VarExpr that names a visible variable: ctx.lookup(its name) and query its variable attributes. Anything else (a literal, another call's result, a function
     // name) is an error "the first argument of '<name>' must be a
     // variable" at args[0]'s location. A variable that is readOnly (argv)
     // is an error "variable '<var>' is read-only".
@@ -40,10 +36,9 @@ struct MutatingBuiltin : BuiltinInfo {
 
 // get selects from a pair. Which component depends on the value of its
 // second argument, which must therefore be known while checking.
-struct GetBuiltin : BuiltinInfo {
-  using BuiltinInfo::BuiltinInfo;
-
-  const Type *callType([[maybe_unused]] const vector<ExprNode *> &args,
+struct GetBuiltin : BuiltinChecks {
+  const Type *callType([[maybe_unused]] const Scheme &scheme,
+                       [[maybe_unused]] const vector<ExprNode *> &args,
                        [[maybe_unused]] TypeContext &ctx) const override {
     // Make fresh variables A and B (ctx.types().freshVar()). With exactly
     // two arguments, args[1] must be a ValueExpr holding the integer 0 or
@@ -59,23 +54,22 @@ struct GetBuiltin : BuiltinInfo {
 } // namespace
 
 const Type *
-BuiltinInfo::callType([[maybe_unused]] const vector<ExprNode *> &args,
+BuiltinChecks::callType([[maybe_unused]] const Scheme &scheme,
+                      [[maybe_unused]] const vector<ExprNode *> &args,
                       [[maybe_unused]] TypeContext &ctx) const {
   // ctx.types().instantiate(scheme): fresh copies of the quantified
   // variables, so each call of a polymorphic built-in gets its own. The
   // arguments are not looked at.
-  notYet("BuiltinInfo::callType");
+  notYet("BuiltinChecks::callType");
 }
 
 void declareBuiltins([[maybe_unused]] TypeContext &ctx) {
   // For each built-in: build its type from ctx.types() with fresh
   // variables for every part left open, then declare it in the current
-  // scope (BUILTINS) as
-  //    ctx.declare<Class>(name, SrcLoc("<builtin>"),
-  //                       ctx.types().generalizeAll(type))
-  // so every variable in it is quantified. Class is BuiltinInfo unless
-  // noted. Below, cont(K,V,D,S) has a fresh variable for every letter, and
-  // 0 is ctx.types().zero().
+  // scope (BUILTINS) with ctx.declare(name). Attach the generalized scheme,
+  // source location, and checking rules as attributes. Use BuiltinChecks
+  // unless a specialized rule is noted. Below, cont(K,V,D,S) has a fresh
+  // variable for every letter, and 0 is ctx.types().zero().
   //
   //   len      cont(K,V,D,S) -> int
   //   at       cont(K,V,D,S) * K -> V
