@@ -1,0 +1,10 @@
+# Build output (generated parser, lexer and sashcheck)
+/build/
+
+# Local working folders
+/archive/
+/interim/
+/project/
+/tools/
+
+/run-project.sh

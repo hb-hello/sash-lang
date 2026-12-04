@@ -1,0 +1,208 @@
+#ifndef SASH_TYPE_H
+#define SASH_TYPE_H
+
+#include <memory>
+#include <ostream>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace std;
+
+/*
+ * Types and type inference, and nothing else 
+ */
+
+/*
+ * Sash types are terms: a constructor applied to argument types, or a type
+ * variable. Every compound type has the same shape, so unification is one
+ * structural rule.
+ *
+ *   INT, BOOL, VOID       base types
+ *   ZERO, ONE             the flag constants used by CONT
+ *   CONT  K V D S         container: String = cont(int, int, 0, 1),
+ *                         List(T) = cont(int, T, 0, 0),
+ *                         Dict(K,V) = cont(K, V, 1, 0)
+ *   TUPLE A B             a pair
+ *   FUN   P1 ... Pn R     a function; the last argument is the result
+ *   VAR                   a type variable
+ *
+ * A variable is bound by unification through its mutable `binding`, so a
+ * `const Type *` (what typeCheck returns) still takes part in inference.
+ * Always look at a type through resolve().
+ */
+class Type {
+ public:
+   enum Kind { VAR, INT, BOOL, VOID, ZERO, ONE, CONT, TUPLE, FUN };
+
+   // Every kind. Each field below is meaningful only for the kinds it names
+   // and left at its default otherwise. INT, BOOL, VOID, ZERO and ONE use
+   // kind alone; TypeStore makes one of each and shares it.
+   const Kind kind;
+
+   // CONT, TUPLE, FUN: the argument types, in the order listed above (CONT
+   // has 4, TUPLE 2, FUN its parameters and then its result). Empty for
+   // every other kind.
+   const vector<const Type *> args;
+
+   // VAR: a unique number, used only to name the variable when printing.
+   const int id;
+
+   // VAR: the type this variable has been unified with, or nullptr while
+   // it is unbound. Set by TypeStore::unify and never unset.
+   mutable const Type *binding = nullptr;
+
+   // VAR: the TypeStore level at which the variable was created, lowered by
+   // unify when the variable is bound into a type of an enclosing
+   // definition. Generalization quantifies variables deeper than the
+   // definition being generalized.
+   mutable int level = 0;
+
+   Type(const Type &) = delete;
+   Type &operator=(const Type &) = delete;
+
+ private:
+   // Only TypeStore creates types, and it owns every one it creates.
+   friend class TypeStore;
+   Type(Kind k, vector<const Type *> a = {}, int i = 0, int lvl = 0)
+      : kind(k), args(move(a)), id(i), level(lvl) {}
+
+ public:
+   // FUN accessors; arity() is 0 for every other kind.
+   bool isFun() const { return kind == FUN; }
+   unsigned arity() const { return kind == FUN ? args.size() - 1 : 0; }
+   const Type *param(unsigned i) const { return args[i]; }
+   const Type *result() const { return args.back(); }
+};
+
+// Follows variable bindings to the representative type.
+const Type *resolve(const Type *type);
+
+// Prints String, List(T) and Dict(K,V) for containers whose flags are
+// known; type variables print as 'a, 'b, ... in order of appearance. One
+// printer names variables consistently across everything it prints.
+class TypePrinter {
+ private:
+   vector<pair<int, string>> names_;    // variable id -> name
+   string varName(const Type *var);
+
+ public:
+   void print(ostream &out, const Type *type);
+};
+
+void printType(ostream &out, const Type *type);
+string typeString(const Type *type);
+// Both types with one shared variable naming, for messages comparing them.
+pair<string, string> typeStrings(const Type *first, const Type *second);
+
+// A possibly polymorphic type: `vars` are the quantified type variables.
+// Each use instantiates a copy with those variables renamed.
+//
+// A scheme that quantifies the wrong variables is unsound, so only two
+// things make one: monomorphic(), which quantifies nothing and is always
+// safe, and TypeStore's generalize() and generalizeAll(). Schemes can be
+// copied and assigned, but not changed.
+class Scheme {
+ private:
+   const Type *type_;
+   vector<const Type *> vars_;
+
+   friend class TypeStore;
+   Scheme(const Type *type, vector<const Type *> vars)
+      : type_(type), vars_(move(vars)) {}
+
+ public:
+   static Scheme monomorphic(const Type *type) { return {type, {}}; }
+
+   // The type before instantiation, for printing a function's type.
+   // Everything else goes through TypeStore::instantiate.
+   const Type *type() const { return type_; }
+};
+
+/*
+ * Owns every Type and performs inference over them: construction,
+ * unification, instantiation and generalization.
+ *
+ * Levels: every fresh variable records the current level. The checker
+ * raises the level for the body of each fun or cmd (enterLevel) and lowers
+ * it afterwards, so generalize() can tell the variables created for that
+ * definition from those shared with the enclosing code.
+ */
+class TypeStore {
+ private:
+   vector<unique_ptr<Type>> types_;     // owns every Type
+   int nextVarId_ = 0;
+   int level_ = 0;
+
+   const Type *int_, *bool_, *void_, *zero_, *one_;
+
+   void lowerLevels(const Type *type, int level);
+
+   const Type *make(Type::Kind kind, vector<const Type *> args = {});
+   const Type *copy(const Type *type,
+                    const vector<pair<const Type *, const Type *>> &subst);
+
+ public:
+   TypeStore();
+   TypeStore(const TypeStore &) = delete;
+   TypeStore &operator=(const TypeStore &) = delete;
+
+   // --- Construction ------------------------------------------------------
+   const Type *intType() const { return int_; }
+   const Type *boolType() const { return bool_; }
+   const Type *voidType() const { return void_; }
+   const Type *zero() const { return zero_; }
+   const Type *one() const { return one_; }
+   const Type *freshVar();
+   const Type *cont(const Type *k, const Type *v, const Type *d,
+                    const Type *s);
+   const Type *stringType();
+   const Type *listOf(const Type *elem);
+   const Type *dictOf(const Type *key, const Type *value);
+   const Type *tupleOf(const Type *first, const Type *second);
+   const Type *funOf(vector<const Type *> params, const Type *result);
+
+   // --- Levels ------------------------------------------------------------
+   void enterLevel() { ++level_; }
+   void exitLevel() { --level_; }
+   int level() const { return level_; }
+
+   // --- Inference ---------------------------------------------------------
+   // Makes a and b equal by binding type variables; false if impossible.
+   // A failed unification is not undone: bindings made before the mismatch
+   // stay. Checking stops at the first error, so only the error message
+   // sees them.
+   bool unify(const Type *a, const Type *b);
+   // A fresh copy of scheme with its quantified variables renamed.
+   const Type *instantiate(const Scheme &scheme);
+   // Quantifies the variables of type created deeper than the current
+   // level, i.e. those not shared with any enclosing definition.
+   Scheme generalize(const Type *type) const;
+   // Quantifies every variable of type, whatever its level: for built-ins.
+   Scheme generalizeAll(const Type *type) const;
+
+   // Raises the type level for as long as the guard exists, as
+   // ScopeStack::Guard does a scope: entered when made, exited when
+   // destroyed, also when an error is thrown. Every definition's level is
+   // raised through one. A definition generalizes its type at the outer
+   // level, so generalize after the guard is gone:
+   //    {
+   //       TypeStore::LevelGuard level(ctx.types());
+   //       ... parameter types, declaration, body ...
+   //    }
+   //    fn->scheme = ctx.types().generalize(type);
+   class LevelGuard {
+    private:
+      TypeStore &types_;
+
+    public:
+      explicit LevelGuard(TypeStore &types) : types_(types) {
+         types_.enterLevel();
+      }
+      ~LevelGuard() { types_.exitLevel(); }
+      LevelGuard(const LevelGuard &) = delete;
+      LevelGuard &operator=(const LevelGuard &) = delete;
+   };
+};
+
+#endif
