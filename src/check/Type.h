@@ -1,6 +1,8 @@
 #ifndef SASH_TYPE_H
 #define SASH_TYPE_H
 
+#include "UndoLog.h"
+
 #include <memory>
 #include <ostream>
 #include <string>
@@ -49,7 +51,7 @@ public:
   const int id;
 
   // VAR: the type this variable has been unified with, or nullptr while
-  // it is unbound. Set by TypeStore::unify and never unset.
+  // it is unbound. Set by TypeStore::unify; restored on transaction rollback.
   mutable const Type *binding = nullptr;
 
   // VAR: the TypeStore level at which the variable was created, lowered by
@@ -68,12 +70,20 @@ private:
       : kind(k), args(move(a)), id(i), level(lvl) {}
 
 public:
+  // Resolve this type and its container flags; unknown flags return false.
+  bool isStr() const;
+  bool isList() const;
+  bool isDict() const;
+
   // FUN accessors; arity() is 0 for every other kind.
   bool isFun() const { return kind == FUN; }
   unsigned arity() const { return kind == FUN ? args.size() - 1 : 0; }
   const Type *param(unsigned i) const { return args[i]; }
   const Type *result() const { return args.back(); }
 };
+
+// Tests this node directly, without following bindings.
+bool isUnbound(const Type *type);
 
 // Follows variable bindings to the representative type.
 const Type *resolve(const Type *type);
@@ -95,8 +105,10 @@ string typeString(const Type *type);
 // Both types with one shared variable naming, for messages comparing them.
 pair<string, string> typeStrings(const Type *first, const Type *second);
 
-// A possibly polymorphic type: `vars` are the quantified type variables.
-// Each use instantiates a copy with those variables renamed.
+// A function's type together with the variables allowed to vary between
+// calls. For an identity function, the scheme is "for any a, a -> a".
+// Instantiation gives each call a fresh a, keeping parameter and result
+// connected within that call without connecting different calls.
 //
 // A scheme that quantifies the wrong variables is unsound, so only two
 // things make one: monomorphic(), which quantifies nothing and is always
@@ -130,6 +142,7 @@ public:
  */
 class TypeStore {
 private:
+  UndoLog &undo_;
   vector<unique_ptr<Type>> types_; // owns every Type
   int nextVarId_ = 0;
   int level_ = 0;
@@ -138,12 +151,20 @@ private:
 
   void lowerLevels(const Type *type, int level);
 
-  const Type *make(Type::Kind kind, vector<const Type *> args = {});
+  const Type *make(Type::Kind kind, vector<const Type *> args = {}, int id = 0,
+                   int lvl = 0);
+  // Copy while substituting selected variables, not duplicating everything.
+  // For example, replacing a with b in a -> List(a) gives b -> List(b).
+  // Variables absent from subst stay shared, as do constants and unchanged
+  // compound nodes. Only compound nodes with changed arguments are rebuilt.
+  // Used by instantiate; generalization collects variables without copying.
   const Type *copy(const Type *type,
                    const vector<pair<const Type *, const Type *>> &subst);
 
 public:
-  TypeStore();
+  // Construct while undo is idle. It must outlive this store, and any
+  // transaction using the store must close before the store is destroyed.
+  explicit TypeStore(UndoLog &undo);
   TypeStore(const TypeStore &) = delete;
   TypeStore &operator=(const TypeStore &) = delete;
 
@@ -167,17 +188,27 @@ public:
   int level() const { return level_; }
 
   // --- Inference ---------------------------------------------------------
-  // Makes a and b equal by binding type variables; false if impossible.
-  // A failed unification is not undone: bindings made before the mismatch
-  // stay. Checking stops at the first error, so only the error message
-  // sees them.
+  // Propagate type constraints across assignments, operations, definition
+  // parameters/returns, call arguments/results, and other expressions.
+  // Makes a and b equal by binding unknown variables and matching compound
+  // types structurally; false means the constraints are incompatible.
+  // A failed unification is not undone immediately: earlier changes remain
+  // available for diagnostics. Rolling back the shared transaction undoes
+  // them together with earlier successful unifications and allocations.
+  // Without an active transaction, changes are permanent.
   bool unify(const Type *a, const Type *b);
-  // A fresh copy of scheme with its quantified variables renamed.
+  // Obtain the type for one function call (including built-in functions).
+  // Replace each quantified variable with a fresh variable at the current
+  // level, consistently throughout the type. Other variables stay shared.
   const Type *instantiate(const Scheme &scheme);
-  // Quantifies the variables of type created deeper than the current
-  // level, i.e. those not shared with any enclosing definition.
+  // Build a function definition's scheme after checking its body and
+  // leaving its LevelGuard. Collect unbound variables deeper than the
+  // current level: these may vary independently between calls. Variables
+  // shared with enclosing code stay unquantified.
   Scheme generalize(const Type *type) const;
-  // Quantifies every variable of type, whatever its level: for built-ins.
+  // Build a scheme for a built-in's declared type. Quantify every unbound
+  // variable, regardless of level, because those variables belong solely
+  // to that built-in declaration. Not for definitions sharing outer types.
   Scheme generalizeAll(const Type *type) const;
 
   // Raises the type level for as long as the guard exists, as

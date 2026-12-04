@@ -2,8 +2,6 @@
 
 #include <utility>
 
-using namespace std;
-
 static void pad(ostream &out, int indent) {
   for (int i = 0; i < indent; ++i)
     out << ' ';

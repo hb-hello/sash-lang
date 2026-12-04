@@ -13,12 +13,23 @@ SOURCES = $(foreach d,$(SRC_DIRS),$(wildcard $(d)/*.C))
 HEADERS = $(foreach d,$(SRC_DIRS),$(wildcard $(d)/*.h))
 GENERATED = $(BUILD)/parser.cpp $(BUILD)/lexer.cpp
 
+# The whole program is one g++ command that compiles every source, so running
+# that command under bear rewrites compile_commands.json (for clangd) with every
+# file on each rebuild; it can't go stale. Skipped if bear isn't installed.
+# The compiler is given by full path so clangd can find its system headers.
+BEAR := $(shell command -v bear 2>/dev/null)
+ifneq ($(BEAR),)
+RUN_CXX = $(BEAR) --output compile_commands.json -- $(shell command -v $(CXX))
+else
+RUN_CXX = $(CXX)
+endif
+
 .PHONY: all test clean
 
 all: $(BUILD)/sashcheck
 
 $(BUILD)/sashcheck: src/driver.cpp $(SOURCES) $(GENERATED) $(HEADERS) $(BUILD)/parser.hpp
-	$(CXX) $(CXXFLAGS) $(CPPFLAGS) -o $@ src/driver.cpp $(SOURCES) $(GENERATED)
+	$(RUN_CXX) $(CXXFLAGS) $(CPPFLAGS) -o $@ src/driver.cpp $(SOURCES) $(GENERATED)
 
 $(BUILD)/parser.cpp $(BUILD)/parser.hpp &: src/syntax/parser.y src/syntax/Ast.h \
                                           src/common/ProgramElem.h src/common/Value.h | $(BUILD)

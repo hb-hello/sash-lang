@@ -1,16 +1,31 @@
 #include "Type.h"
 
-#include <stdexcept>
-
-/*
- * Stubs: every function throws until it is written. The comments in each
- * say what it does, one step more detailed than Type.h.
- */
+#include <algorithm>
+#include <cassert>
+#include <sstream>
 
 namespace {
 
-[[noreturn]] void notYet(const char *what) {
-  throw logic_error(string(what) + " is not implemented yet");
+void collectVars(const Type *type, int level, vector<const Type *> &vars) {
+  type = resolve(type);
+  if (isUnbound(type)) {
+    if (type->level > level && find(vars.begin(), vars.end(), type) == vars.end())
+      vars.push_back(type);
+    return;
+  }
+  for (const Type *arg : type->args)
+    collectVars(arg, level, vars);
+}
+
+bool occurs(const Type *var, const Type *type) {
+  assert(isUnbound(var));
+  type = resolve(type);
+  if (type == var)
+    return true;
+  for (const Type *arg : type->args)
+    if (occurs(var, arg))
+      return true;
+  return false;
 }
 
 } // namespace
@@ -18,146 +33,222 @@ namespace {
 // ---------------------------------------------------------------------------
 // Resolving and printing
 
-const Type *resolve([[maybe_unused]] const Type *type) {
+bool isUnbound(const Type *type) {
+  return type->kind == Type::VAR && type->binding == nullptr;
+}
+
+const Type *resolve(const Type *type) {
   // While type is a VAR with a binding, step to the binding; return the
-  // first type that is not a bound variable (a constructor, or an unbound
-  // VAR).
-  //
-  // No path compression (rewriting bindings to point straight at the end
-  // of the chain): it would be safe now that unify never undoes a binding,
-  // but chains stay short, so it is not worth the mutation.
-  notYet("resolve");
+  // first type that is not a bound variable.
+  while (type->kind == Type::VAR && !isUnbound(type)) {
+    type = type->binding;
+  }
+  return type;
 }
 
-string TypePrinter::varName([[maybe_unused]] const Type *var) {
-  // Look var->id up in names_. If it is there, return its name. Otherwise
-  // give it the next name in order of appearance: 'a ... 'z for the first
-  // 26, then 'a1 ... 'z1, 'a2, ... (letter n % 26, number n / 26 when
-  // nonzero), record it in names_, and return it.
-  notYet("TypePrinter::varName");
+bool Type::isStr() const {
+  const Type *type = resolve(this);
+  return type->kind == CONT && resolve(type->args[2])->kind == ZERO &&
+         resolve(type->args[3])->kind == ONE;
 }
 
-void TypePrinter::print([[maybe_unused]] ostream &out,
-                        [[maybe_unused]] const Type *type) {
-  // Resolve type first, then by kind:
-  //   VAR                varName(type)
-  //   INT, BOOL, VOID    int, bool, void
-  //   ZERO, ONE          0, 1 (only seen inside a cont whose flags are not
-  //                      both known)
-  //   CONT K V D S       resolve the flags D and S:
-  //                        D = 0, S = 1   String
-  //                        D = 0, S = 0   List(V)
-  //                        D = 1, S = 0   Dict(K, V)
-  //                        otherwise      cont(K, V, D, S)
-  //   TUPLE A B          (A, B)
-  //   FUN P1 .. Pn R     P1 * ... * Pn -> R, or () -> R with no parameters;
-  //                      a parameter that is itself a FUN is parenthesized
-  // Arguments are printed with this same printer, so a variable keeps one
-  // name everywhere it appears.
-  notYet("TypePrinter::print");
+bool Type::isList() const {
+  const Type *type = resolve(this);
+  return type->kind == CONT && resolve(type->args[2])->kind == ZERO &&
+         resolve(type->args[3])->kind == ZERO;
 }
 
-void printType([[maybe_unused]] ostream &out,
-               [[maybe_unused]] const Type *type) {
-  // A fresh TypePrinter for this one type, so its variables are named from
-  // 'a again.
-  notYet("printType");
+bool Type::isDict() const {
+  const Type *type = resolve(this);
+  return type->kind == CONT && resolve(type->args[2])->kind == ONE &&
+         resolve(type->args[3])->kind == ZERO;
 }
 
-string typeString([[maybe_unused]] const Type *type) {
-  // printType into an ostringstream and return its text.
-  notYet("typeString");
+string TypePrinter::varName(const Type *var) {
+  for (const auto &[id, name] : names_)
+    if (id == var->id)
+      return name;
+
+  const auto index = names_.size();
+  string name = "'";
+  name += static_cast<char>('a' + index % 26);
+  if (index >= 26)
+    name += to_string(index / 26);
+  names_.emplace_back(var->id, name);
+  return name;
 }
 
-pair<string, string> typeStrings([[maybe_unused]] const Type *first,
-                                 [[maybe_unused]] const Type *second) {
-  // One TypePrinter prints both into two ostringstreams, so a variable
-  // that occurs in both has the same name in each: "'a -> int, expected
-  // 'a -> bool" rather than both starting from 'a.
-  notYet("typeStrings");
+void TypePrinter::print(ostream &out, const Type *type) {
+  type = resolve(type);
+  switch (type->kind) {
+  case Type::VAR:
+    out << varName(type);
+    return;
+  case Type::INT:
+    out << "int";
+    return;
+  case Type::BOOL:
+    out << "bool";
+    return;
+  case Type::VOID:
+    out << "void";
+    return;
+  case Type::ZERO:
+    out << '0';
+    return;
+  case Type::ONE:
+    out << '1';
+    return;
+  case Type::CONT:
+    if (type->isStr()) {
+      out << "String";
+    } else if (type->isDict()) {
+      out << "Dict(";
+      print(out, type->args[0]);
+      out << ", ";
+      print(out, type->args[1]);
+      out << ')';
+    } else if (type->isList()) {
+      out << "List(";
+      print(out, type->args[1]);
+      out << ')';
+    } else {
+      out << "cont(";
+      for (size_t i = 0; i < type->args.size(); ++i) {
+        if (i != 0)
+          out << ", ";
+        print(out, type->args[i]);
+      }
+      out << ')';
+    }
+    return;
+  case Type::TUPLE:
+    out << '(';
+    print(out, type->args[0]);
+    out << ", ";
+    print(out, type->args[1]);
+    out << ')';
+    return;
+  case Type::FUN:
+    if (type->arity() == 0)
+      out << "()";
+    for (unsigned i = 0; i < type->arity(); ++i) {
+      if (i != 0)
+        out << " * ";
+      const Type *param = resolve(type->param(i));
+      if (param->isFun())
+        out << '(';
+      print(out, param);
+      if (param->isFun())
+        out << ')';
+    }
+    out << " -> ";
+    print(out, type->result());
+    return;
+  }
+}
+
+void printType(ostream &out, const Type *type) {
+  TypePrinter printer;
+  printer.print(out, type);
+}
+
+string typeString(const Type *type) {
+  ostringstream out;
+  printType(out, type);
+  return out.str();
+}
+
+pair<string, string> typeStrings(const Type *first, const Type *second) {
+  TypePrinter printer;
+  ostringstream firstOut, secondOut;
+  printer.print(firstOut, first);
+  printer.print(secondOut, second);
+  return {firstOut.str(), secondOut.str()};
 }
 
 // ---------------------------------------------------------------------------
 // Construction
 
-TypeStore::TypeStore() {
+TypeStore::TypeStore(UndoLog &undo) : undo_(undo) {
+  assert(!undo_.active());
   // Make the five shared constants with make(): int_, bool_, void_, zero_
   // and one_. Every later use returns these same objects, so two INT types
   // are always the same pointer.
-  notYet("TypeStore::TypeStore");
+
+  int_ = make(Type::INT, {});
+  bool_ = make(Type::BOOL, {});
+  void_ = make(Type::VOID, {});
+  zero_ = make(Type::ZERO, {});
+  one_ = make(Type::ONE, {});
 }
 
-const Type *TypeStore::make([[maybe_unused]] Type::Kind kind,
-                            [[maybe_unused]] vector<const Type *> args) {
+const Type *TypeStore::make(Type::Kind kind, vector<const Type *> args, int id,
+                            int lvl) {
   // Create a Type of this kind and arguments with `new` (Type's constructor
   // is private, and make_unique is not a friend), wrap it in a unique_ptr
   // at once, push that onto types_, and return the raw pointer. id and
-  // level stay 0: this is never used for variables.
-  notYet("TypeStore::make");
+  // level default to 0; freshVar supplies them for variables.
+
+  auto type = unique_ptr<Type>(new Type(kind, move(args), id, lvl));
+  const Type *result = type.get();
+  undo_.append(types_, move(type));
+  return result;
 }
 
 const Type *TypeStore::freshVar() {
-  // Create an unbound VAR the same way as make(), with id nextVarId_++ (for
+  // Create an unbound VAR through make(), with the next id (for
   // printing) and level level_ (the current definition depth, for
   // generalize).
-  notYet("TypeStore::freshVar");
+  const int id = nextVarId_;
+  undo_.assign(nextVarId_, id + 1);
+  return make(Type::VAR, {}, id, level_);
 }
 
-const Type *TypeStore::cont([[maybe_unused]] const Type *k,
-                            [[maybe_unused]] const Type *v,
-                            [[maybe_unused]] const Type *d,
-                            [[maybe_unused]] const Type *s) {
-  // make(CONT, {k, v, d, s}). d and s are normally zero_, one_ or a fresh
-  // variable.
-  notYet("TypeStore::cont");
+const Type *TypeStore::cont(const Type *k, const Type *v, const Type *d,
+                            const Type *s) {
+  // make(CONT, {k, v, d, s}).
+  return make(Type::CONT, {k, v, d, s});
 }
 
 const Type *TypeStore::stringType() {
-  // cont(int_, int_, zero_, one_): keyed by int position, holding ints
-  // (characters), not a dict, a string. A new CONT node each call; only
-  // the five constants are shared.
-  notYet("TypeStore::stringType");
+  // keyed by int position, holding ints
+  return cont(int_, int_, zero_, one_);
 }
 
-const Type *TypeStore::listOf([[maybe_unused]] const Type *elem) {
-  // cont(int_, elem, zero_, zero_): keyed by int position, not a dict, not
-  // a string.
-  notYet("TypeStore::listOf");
+const Type *TypeStore::listOf(const Type *elem) {
+  return cont(int_, elem, zero_, zero_);
 }
 
-const Type *TypeStore::dictOf([[maybe_unused]] const Type *key,
-                              [[maybe_unused]] const Type *value) {
-  // cont(key, value, one_, zero_): a dict, not a string.
-  notYet("TypeStore::dictOf");
+const Type *TypeStore::dictOf(const Type *key, const Type *value) {
+  return cont(key, value, one_, zero_);
 }
 
-const Type *TypeStore::tupleOf([[maybe_unused]] const Type *first,
-                               [[maybe_unused]] const Type *second) {
-  // make(TUPLE, {first, second}).
-  notYet("TypeStore::tupleOf");
+const Type *TypeStore::tupleOf(const Type *first, const Type *second) {
+  return make(Type::TUPLE, {first, second});
 }
 
-const Type *TypeStore::funOf([[maybe_unused]] vector<const Type *> params,
-                             [[maybe_unused]] const Type *result) {
-  // Append result to params and make(FUN, params): the result is always
-  // the last argument, which is what Type::result() and arity() assume.
-  notYet("TypeStore::funOf");
+const Type *TypeStore::funOf(vector<const Type *> params, const Type *result) {
+  // Append result to params
+  params.push_back(move(result));
+  return make(Type::FUN, params);
 }
 
 // ---------------------------------------------------------------------------
 // Unification
 
-void TypeStore::lowerLevels([[maybe_unused]] const Type *type,
-                            [[maybe_unused]] int level) {
-  // Resolve type. If it is a VAR whose level is deeper than level, set its
-  // level to level: it is now reachable from a type at that depth, so it
-  // must not be generalized by any definition deeper than that. If it is a
-  // constructor, recurse into each argument.
-  notYet("TypeStore::lowerLevels");
+void TypeStore::lowerLevels(const Type *type, int level) {
+  type = resolve(type);
+  if (isUnbound(type)) {
+    if (type->level > level)
+      undo_.assign(type->level, level);
+    return;
+  }
+  for (const Type *arg : type->args)
+    lowerLevels(arg, level);
 }
 
-bool TypeStore::unify([[maybe_unused]] const Type *a,
-                      [[maybe_unused]] const Type *b) {
+bool TypeStore::unify(const Type *a, const Type *b) {
   // 1. Resolve both. If they are the same pointer, they are already equal:
   //    true.
   // 2. If either is an unbound VAR (swap so it is a):
@@ -170,16 +261,37 @@ bool TypeStore::unify([[maybe_unused]] const Type *a,
   // 3. Otherwise both are constructors: false unless they have the same
   //    kind and the same number of arguments; then unify the arguments
   //    pairwise, stopping at the first that fails.
-  // Bindings made before a failure stay (see Type.h).
-  notYet("TypeStore::unify");
+  // Changes remain until the enclosing transaction rolls back (see Type.h).
+
+  a = resolve(a);
+  b = resolve(b);
+  if (a == b)
+    return true;
+  if (!isUnbound(a) && isUnbound(b))
+    swap(a, b);
+
+  if (isUnbound(a)) {
+    if (occurs(a, b))
+      return false;
+    lowerLevels(b, a->level);
+    undo_.assign(a->binding, b);
+    return true;
+  }
+
+  if (a->kind != b->kind || a->args.size() != b->args.size())
+    return false;
+  for (size_t i = 0; i < a->args.size(); ++i)
+    if (!unify(a->args[i], b->args[i]))
+      return false;
+  return true;
 }
 
 // ---------------------------------------------------------------------------
 // Schemes
 
 const Type *TypeStore::copy(
-    [[maybe_unused]] const Type *type,
-    [[maybe_unused]] const vector<pair<const Type *, const Type *>> &subst) {
+    const Type *type,
+    const vector<pair<const Type *, const Type *>> &subst) {
   // Resolve type, then:
   //   VAR          its replacement in subst if it has one, else itself
   //                (a variable that is not quantified is shared)
@@ -187,29 +299,57 @@ const Type *TypeStore::copy(
   //   otherwise    copy each argument; if none changed, return type itself,
   //                else make() a new node of the same kind with the copies
   // Unchanged subtrees are shared rather than duplicated.
-  notYet("TypeStore::copy");
+  type = resolve(type);
+  if (isUnbound(type)) {
+    for (const auto &[var, replacement] : subst)
+      if (type == var)
+        return replacement;
+    return type;
+  }
+  if (type->args.empty())
+    return type;
+
+  vector<const Type *> args;
+  args.reserve(type->args.size());
+  bool changed = false;
+  for (const Type *arg : type->args) {
+    const Type *copied = copy(arg, subst);
+    args.push_back(copied);
+    changed |= copied != arg;
+  }
+  return changed ? make(type->kind, move(args)) : type;
 }
 
-const Type *TypeStore::instantiate([[maybe_unused]] const Scheme &scheme) {
+const Type *TypeStore::instantiate(const Scheme &scheme) {
   // With no quantified variables, return scheme.type() itself. Otherwise
   // pair each quantified variable with a freshVar() (at the current level)
   // and return copy(scheme.type(), those pairs).
-  notYet("TypeStore::instantiate");
+  if (scheme.vars_.empty())
+    return scheme.type();
+  vector<pair<const Type *, const Type *>> subst;
+  subst.reserve(scheme.vars_.size());
+  for (const Type *var : scheme.vars_)
+    subst.emplace_back(var, freshVar());
+  return copy(scheme.type(), subst);
 }
 
-Scheme TypeStore::generalize([[maybe_unused]] const Type *type) const {
+Scheme TypeStore::generalize(const Type *type) const {
   // Walk the resolved type and collect, once each, every unbound VAR whose
   // level is greater than level_: created inside the definition just
   // finished and not bound into anything outside it. Return
   // Scheme(type, those variables). Called after the definition's
   // LevelGuard is gone, so level_ is the enclosing level.
-  notYet("TypeStore::generalize");
+  vector<const Type *> vars;
+  collectVars(type, level_, vars);
+  return Scheme(type, move(vars));
 }
 
-Scheme TypeStore::generalizeAll([[maybe_unused]] const Type *type) const {
+Scheme TypeStore::generalizeAll(const Type *type) const {
   // Like generalize, but collect every unbound VAR whatever its level: a
   // built-in's type mentions only variables of its own. The collecting
   // walk can be shared with generalize, taking the level to compare
   // against (-1 here, so every level is deeper).
-  notYet("TypeStore::generalizeAll");
+  vector<const Type *> vars;
+  collectVars(type, -1, vars);
+  return Scheme(type, move(vars));
 }

@@ -42,7 +42,8 @@ class CompoundStmt;
  */
 class TypeContext {
 private:
-  TypeStore types_;
+  UndoLog undo_;
+  TypeStore types_{undo_};
   SymbolStore symbols_;
   ScopeStack<SymInfo> scopes_;
   bool alwaysReturns_ = false;
@@ -54,6 +55,8 @@ public:
   TypeContext(const TypeContext &) = delete;
   TypeContext &operator=(const TypeContext &) = delete;
 
+  // Shared journal; currently only TypeStore mutations participate.
+  UndoLog &undoLog() { return undo_; }
   TypeStore &types() { return types_; }
   const TypeStore &types() const { return types_; }
   const SymbolStore &symbols() const { return symbols_; }

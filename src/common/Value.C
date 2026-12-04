@@ -4,8 +4,6 @@
 #include <stdexcept>
 #include <utility>
 
-using namespace std;
-
 /*
  * The union holds a string through a pointer, so every operation that may
  * overwrite the active member has to release a string first, and every
