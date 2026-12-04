@@ -46,491 +46,485 @@ class TypeContext;
 
 // The three abstract categories share location and printing via AstNode.
 class AstNode : public ProgramElem {
- public:
-   explicit AstNode(const SrcLoc &loc) : ProgramElem(loc) {}
+public:
+  explicit AstNode(const SrcLoc &loc) : ProgramElem(loc) {}
 };
 
 class ExprNode : public AstNode {
- public:
-   explicit ExprNode(const SrcLoc &loc) : AstNode(loc) {}
-   // A type checker derives a type for each expression.
-   virtual const Type *typeCheck(TypeContext &) {
-      throw logic_error("type checking is not implemented");
-   }
-   virtual Value eval(EvalContext &) const {
-      throw logic_error("evaluation is not implemented");
-   }
-   virtual void printCond(ostream &out, int indent = 0) const;
+public:
+  explicit ExprNode(const SrcLoc &loc) : AstNode(loc) {}
+  // A type checker derives a type for each expression.
+  virtual const Type *typeCheck(TypeContext &) {
+    throw logic_error("type checking is not implemented");
+  }
+  virtual Value eval(EvalContext &) const {
+    throw logic_error("evaluation is not implemented");
+  }
+  virtual void printCond(ostream &out, int indent = 0) const;
 
-   // A command argument or redirection target written in parentheses,
-   // `echo (x)`, is an expression; written bare, `echo x`, it is a word.
-   // The parser marks the parenthesized ones.
-   void setParenthesized() { parenthesized_ = true; }
-   bool parenthesized() const { return parenthesized_; }
+  // A command argument or redirection target written in parentheses,
+  // `echo (x)`, is an expression; written bare, `echo x`, it is a word.
+  // The parser marks the parenthesized ones.
+  void setParenthesized() { parenthesized_ = true; }
+  bool parenthesized() const { return parenthesized_; }
 
- private:
-   bool parenthesized_ = false;
+private:
+  bool parenthesized_ = false;
 };
 
 class StmtNode : public AstNode {
- public:
-   explicit StmtNode(const SrcLoc &loc) : AstNode(loc) {}
-   // A statement is checked for validity and evaluated for its effects.
-   virtual void typeCheck(TypeContext &) {
-      throw logic_error("type checking is not implemented");
-   }
-   virtual void eval(EvalContext &) const {
-      throw logic_error("evaluation is not implemented");
-   }
+public:
+  explicit StmtNode(const SrcLoc &loc) : AstNode(loc) {}
+  // A statement is checked for validity and evaluated for its effects.
+  virtual void typeCheck(TypeContext &) {
+    throw logic_error("type checking is not implemented");
+  }
+  virtual void eval(EvalContext &) const {
+    throw logic_error("evaluation is not implemented");
+  }
 };
 
 class CmdNode : public AstNode {
- public:
-   explicit CmdNode(const SrcLoc &loc) : AstNode(loc) {}
-   // A command checks embedded expressions and evaluates to exit status.
-   virtual void typeCheck(TypeContext &) {
-      throw logic_error("type checking is not implemented");
-   }
-   virtual int eval(EvalContext &) const {
-      throw logic_error("evaluation is not implemented");
-   }
+public:
+  explicit CmdNode(const SrcLoc &loc) : AstNode(loc) {}
+  // A command checks embedded expressions and evaluates to exit status.
+  virtual void typeCheck(TypeContext &) {
+    throw logic_error("type checking is not implemented");
+  }
+  virtual int eval(EvalContext &) const {
+    throw logic_error("evaluation is not implemented");
+  }
 };
 
 class ValueExpr : public ExprNode {
- private:
-   Value value_;
+private:
+  Value value_;
 
- public:
-   ValueExpr(Value value, const SrcLoc &loc)
+public:
+  ValueExpr(Value value, const SrcLoc &loc)
       : ExprNode(loc), value_(move(value)) {}
 
-   const Value &value() const { return value_; }
-   const Type *typeCheck(TypeContext &) override;
-   void print(ostream &out, int indent = 0) const override;
+  const Value &value() const { return value_; }
+  const Type *typeCheck(TypeContext &) override;
+  void print(ostream &out, int indent = 0) const override;
 };
 
 class VarExpr : public ExprNode {
- private:
-   string name_;
+private:
+  string name_;
 
- public:
-   VarExpr(string name, const SrcLoc &loc)
-      : ExprNode(loc), name_(move(name)) {}
+public:
+  VarExpr(string name, const SrcLoc &loc) : ExprNode(loc), name_(move(name)) {}
 
-   const string &name() const { return name_; }
-   const Type *typeCheck(TypeContext &) override;
-   void print(ostream &out, int indent = 0) const override;
+  const string &name() const { return name_; }
+  const Type *typeCheck(TypeContext &) override;
+  void print(ostream &out, int indent = 0) const override;
 };
 
 class OpExpr : public ExprNode {
- public:
-   // One operation tag avoids a separate subclass for every operator.
-   enum OpCode {
-      NEG, NOT,
-      MULT, DIV, MOD,
-      PLUS, MINUS, CONCAT,
-      EQ, NE, LT, LE, GT, GE,
-      AND, OR
-   };
+public:
+  // One operation tag avoids a separate subclass for every operator.
+  enum OpCode {
+    NEG,
+    NOT,
+    MULT,
+    DIV,
+    MOD,
+    PLUS,
+    MINUS,
+    CONCAT,
+    EQ,
+    NE,
+    LT,
+    LE,
+    GT,
+    GE,
+    AND,
+    OR
+  };
 
- private:
-   OpCode op_;
-   vector<unique_ptr<ExprNode>> args_;
+private:
+  OpCode op_;
+  vector<unique_ptr<ExprNode>> args_;
 
- public:
-   OpExpr(OpCode op, ExprNode *arg, const SrcLoc &loc);
-   OpExpr(OpCode op, ExprNode *left, ExprNode *right,
-          const SrcLoc &loc);
+public:
+  OpExpr(OpCode op, ExprNode *arg, const SrcLoc &loc);
+  OpExpr(OpCode op, ExprNode *left, ExprNode *right, const SrcLoc &loc);
 
-   OpCode op() const { return op_; }
-   unsigned arity() const { return args_.size(); }
-   const ExprNode *arg(unsigned i) const {
-      return i < args_.size() ? args_[i].get() : nullptr;
-   }
-   ExprNode *arg(unsigned i) {
-      return i < args_.size() ? args_[i].get() : nullptr;
-   }
+  OpCode op() const { return op_; }
+  unsigned arity() const { return args_.size(); }
+  const ExprNode *arg(unsigned i) const {
+    return i < args_.size() ? args_[i].get() : nullptr;
+  }
+  ExprNode *arg(unsigned i) {
+    return i < args_.size() ? args_[i].get() : nullptr;
+  }
 
-   const Type *typeCheck(TypeContext &) override;
-   void print(ostream &out, int indent = 0) const override;
+  const Type *typeCheck(TypeContext &) override;
+  void print(ostream &out, int indent = 0) const override;
 };
 
 class InvocationExpr : public ExprNode {
- private:
-   unique_ptr<ExprNode> callee_;
-   vector<unique_ptr<ExprNode>> args_;
+private:
+  unique_ptr<ExprNode> callee_;
+  vector<unique_ptr<ExprNode>> args_;
 
- public:
-   InvocationExpr(ExprNode *callee, vector<ExprNode *> *args,
-                  const SrcLoc &loc);
+public:
+  InvocationExpr(ExprNode *callee, vector<ExprNode *> *args, const SrcLoc &loc);
 
-   const ExprNode *callee() const { return callee_.get(); }
-   ExprNode *callee() { return callee_.get(); }
-   unsigned arity() const { return args_.size(); }
-   const ExprNode *arg(unsigned i) const {
-      return i < args_.size() ? args_[i].get() : nullptr;
-   }
-   ExprNode *arg(unsigned i) {
-      return i < args_.size() ? args_[i].get() : nullptr;
-   }
+  const ExprNode *callee() const { return callee_.get(); }
+  ExprNode *callee() { return callee_.get(); }
+  unsigned arity() const { return args_.size(); }
+  const ExprNode *arg(unsigned i) const {
+    return i < args_.size() ? args_[i].get() : nullptr;
+  }
+  ExprNode *arg(unsigned i) {
+    return i < args_.size() ? args_[i].get() : nullptr;
+  }
 
-   void addArg(ExprNode *arg) { args_.emplace_back(arg); }
-   const Type *typeCheck(TypeContext &) override;
-   void print(ostream &out, int indent = 0) const override;
+  void addArg(ExprNode *arg) { args_.emplace_back(arg); }
+  const Type *typeCheck(TypeContext &) override;
+  void print(ostream &out, int indent = 0) const override;
 };
 
 // Aggregate literals own their component expressions.  A tuple is a pair;
 // lists and dictionaries may be empty.
 class ListExpr : public ExprNode {
- private:
-   vector<unique_ptr<ExprNode>> elems_;
+private:
+  vector<unique_ptr<ExprNode>> elems_;
 
- public:
-   ListExpr(vector<ExprNode *> *elems, const SrcLoc &loc);
-   unsigned size() const { return elems_.size(); }
-   ExprNode *elem(unsigned i) { return elems_[i].get(); }
-   const ExprNode *elem(unsigned i) const { return elems_[i].get(); }
-   const Type *typeCheck(TypeContext &) override;
-   void print(ostream &out, int indent = 0) const override;
+public:
+  ListExpr(vector<ExprNode *> *elems, const SrcLoc &loc);
+  unsigned size() const { return elems_.size(); }
+  ExprNode *elem(unsigned i) { return elems_[i].get(); }
+  const ExprNode *elem(unsigned i) const { return elems_[i].get(); }
+  const Type *typeCheck(TypeContext &) override;
+  void print(ostream &out, int indent = 0) const override;
 };
 
 class TupleExpr : public ExprNode {
- private:
-   vector<unique_ptr<ExprNode>> elems_;
+private:
+  vector<unique_ptr<ExprNode>> elems_;
 
- public:
-   TupleExpr(vector<ExprNode *> *elems, const SrcLoc &loc);
-   unsigned size() const { return elems_.size(); }
-   ExprNode *elem(unsigned i) { return elems_[i].get(); }
-   const ExprNode *elem(unsigned i) const { return elems_[i].get(); }
-   const Type *typeCheck(TypeContext &) override;
-   void print(ostream &out, int indent = 0) const override;
+public:
+  TupleExpr(vector<ExprNode *> *elems, const SrcLoc &loc);
+  unsigned size() const { return elems_.size(); }
+  ExprNode *elem(unsigned i) { return elems_[i].get(); }
+  const ExprNode *elem(unsigned i) const { return elems_[i].get(); }
+  const Type *typeCheck(TypeContext &) override;
+  void print(ostream &out, int indent = 0) const override;
 };
 
 class DictExpr : public ExprNode {
- private:
-   vector<pair<unique_ptr<ExprNode>, unique_ptr<ExprNode>>> entries_;
+private:
+  vector<pair<unique_ptr<ExprNode>, unique_ptr<ExprNode>>> entries_;
 
- public:
-   DictExpr(vector<pair<ExprNode *, ExprNode *>> *entries,
-            const SrcLoc &loc);
-   unsigned size() const { return entries_.size(); }
-   ExprNode *key(unsigned i) { return entries_[i].first.get(); }
-   ExprNode *value(unsigned i) { return entries_[i].second.get(); }
-   const ExprNode *key(unsigned i) const {
-      return entries_[i].first.get();
-   }
-   const ExprNode *value(unsigned i) const {
-      return entries_[i].second.get();
-   }
-   const Type *typeCheck(TypeContext &) override;
-   void print(ostream &out, int indent = 0) const override;
+public:
+  DictExpr(vector<pair<ExprNode *, ExprNode *>> *entries, const SrcLoc &loc);
+  unsigned size() const { return entries_.size(); }
+  ExprNode *key(unsigned i) { return entries_[i].first.get(); }
+  ExprNode *value(unsigned i) { return entries_[i].second.get(); }
+  const ExprNode *key(unsigned i) const { return entries_[i].first.get(); }
+  const ExprNode *value(unsigned i) const { return entries_[i].second.get(); }
+  const Type *typeCheck(TypeContext &) override;
+  void print(ostream &out, int indent = 0) const override;
 };
 
 class ShellWordExpr : public ExprNode {
- private:
-   string text_;
+private:
+  string text_;
 
- public:
-   ShellWordExpr(string text, const SrcLoc &loc)
+public:
+  ShellWordExpr(string text, const SrcLoc &loc)
       : ExprNode(loc), text_(move(text)) {}
 
-   const string &text() const { return text_; }
-   const Type *typeCheck(TypeContext &) override;
-   void print(ostream &out, int indent = 0) const override;
+  const string &text() const { return text_; }
+  const Type *typeCheck(TypeContext &) override;
+  void print(ostream &out, int indent = 0) const override;
 };
 
 // Command substitution contributes a string-valued expression.
 class CaptureExpr : public ExprNode {
- private:
-   unique_ptr<CmdNode> cmd_;
+private:
+  unique_ptr<CmdNode> cmd_;
 
- public:
-   CaptureExpr(CmdNode *cmd, const SrcLoc &loc)
-      : ExprNode(loc), cmd_(cmd) {}
+public:
+  CaptureExpr(CmdNode *cmd, const SrcLoc &loc) : ExprNode(loc), cmd_(cmd) {}
 
-   const CmdNode *cmd() const { return cmd_.get(); }
-   CmdNode *cmd() { return cmd_.get(); }
-   const Type *typeCheck(TypeContext &) override;
-   void print(ostream &out, int indent = 0) const override;
+  const CmdNode *cmd() const { return cmd_.get(); }
+  CmdNode *cmd() { return cmd_.get(); }
+  const Type *typeCheck(TypeContext &) override;
+  void print(ostream &out, int indent = 0) const override;
 };
 
 // A command used as a Boolean condition is an expression node.
 class CmdCondExpr : public ExprNode {
- private:
-   unique_ptr<CmdNode> cmd_;
+private:
+  unique_ptr<CmdNode> cmd_;
 
- public:
-   CmdCondExpr(CmdNode *cmd, const SrcLoc &loc)
-      : ExprNode(loc), cmd_(cmd) {}
+public:
+  CmdCondExpr(CmdNode *cmd, const SrcLoc &loc) : ExprNode(loc), cmd_(cmd) {}
 
-   const CmdNode *cmd() const { return cmd_.get(); }
-   CmdNode *cmd() { return cmd_.get(); }
-   const Type *typeCheck(TypeContext &) override;
-   void print(ostream &out, int indent = 0) const override;
-   void printCond(ostream &out, int indent = 0) const override;
+  const CmdNode *cmd() const { return cmd_.get(); }
+  CmdNode *cmd() { return cmd_.get(); }
+  const Type *typeCheck(TypeContext &) override;
+  void print(ostream &out, int indent = 0) const override;
+  void printCond(ostream &out, int indent = 0) const override;
 };
 
 // Parameters are objects so later phases can attach individual information.
 class Param : public ProgramElem {
- private:
-   string name_;
+private:
+  string name_;
 
- public:
-   Param(string name, const SrcLoc &loc)
-      : ProgramElem(loc), name_(move(name)) {}
+public:
+  Param(string name, const SrcLoc &loc) : ProgramElem(loc), name_(move(name)) {}
 
-   const string &name() const { return name_; }
-   void print(ostream &out, int indent = 0) const override;
+  const string &name() const { return name_; }
+  void print(ostream &out, int indent = 0) const override;
 };
 
 class CompoundStmt : public StmtNode {
- private:
-   vector<unique_ptr<StmtNode>> stmts_;
+private:
+  vector<unique_ptr<StmtNode>> stmts_;
 
- public:
-   CompoundStmt(vector<StmtNode *> *stmts, const SrcLoc &loc);
+public:
+  CompoundStmt(vector<StmtNode *> *stmts, const SrcLoc &loc);
 
-   unsigned size() const { return stmts_.size(); }
-   const StmtNode *stmt(unsigned i) const {
-      return i < stmts_.size() ? stmts_[i].get() : nullptr;
-   }
-   StmtNode *stmt(unsigned i) {
-      return i < stmts_.size() ? stmts_[i].get() : nullptr;
-   }
+  unsigned size() const { return stmts_.size(); }
+  const StmtNode *stmt(unsigned i) const {
+    return i < stmts_.size() ? stmts_[i].get() : nullptr;
+  }
+  StmtNode *stmt(unsigned i) {
+    return i < stmts_.size() ? stmts_[i].get() : nullptr;
+  }
 
-   void add(StmtNode *stmt) { stmts_.emplace_back(stmt); }
-   void typeCheck(TypeContext &) override;
-   void print(ostream &out, int indent = 0) const override;
+  void add(StmtNode *stmt) { stmts_.emplace_back(stmt); }
+  void typeCheck(TypeContext &) override;
+  void print(ostream &out, int indent = 0) const override;
 };
 
 class AssignStmt : public StmtNode {
- private:
-   unique_ptr<VarExpr> target_;
-   unique_ptr<ExprNode> value_;
+private:
+  unique_ptr<VarExpr> target_;
+  unique_ptr<ExprNode> value_;
 
- public:
-   AssignStmt(VarExpr *target, ExprNode *value, const SrcLoc &loc)
+public:
+  AssignStmt(VarExpr *target, ExprNode *value, const SrcLoc &loc)
       : StmtNode(loc), target_(target), value_(value) {}
 
-   const VarExpr *target() const { return target_.get(); }
-   VarExpr *target() { return target_.get(); }
-   const ExprNode *value() const { return value_.get(); }
-   ExprNode *value() { return value_.get(); }
-   void typeCheck(TypeContext &) override;
-   void print(ostream &out, int indent = 0) const override;
+  const VarExpr *target() const { return target_.get(); }
+  VarExpr *target() { return target_.get(); }
+  const ExprNode *value() const { return value_.get(); }
+  ExprNode *value() { return value_.get(); }
+  void typeCheck(TypeContext &) override;
+  void print(ostream &out, int indent = 0) const override;
 };
 
 class ExprStmt : public StmtNode {
- private:
-   unique_ptr<ExprNode> expr_;
+private:
+  unique_ptr<ExprNode> expr_;
 
- public:
-   ExprStmt(ExprNode *expr, const SrcLoc &loc)
-      : StmtNode(loc), expr_(expr) {}
+public:
+  ExprStmt(ExprNode *expr, const SrcLoc &loc) : StmtNode(loc), expr_(expr) {}
 
-   const ExprNode *expr() const { return expr_.get(); }
-   ExprNode *expr() { return expr_.get(); }
-   void typeCheck(TypeContext &) override;
-   void print(ostream &out, int indent = 0) const override;
+  const ExprNode *expr() const { return expr_.get(); }
+  ExprNode *expr() { return expr_.get(); }
+  void typeCheck(TypeContext &) override;
+  void print(ostream &out, int indent = 0) const override;
 };
 
 class ReturnStmt : public StmtNode {
- private:
-   unique_ptr<ExprNode> expr_;
+private:
+  unique_ptr<ExprNode> expr_;
 
- public:
-   ReturnStmt(ExprNode *expr, const SrcLoc &loc)
-      : StmtNode(loc), expr_(expr) {}
+public:
+  ReturnStmt(ExprNode *expr, const SrcLoc &loc) : StmtNode(loc), expr_(expr) {}
 
-   const ExprNode *expr() const { return expr_.get(); }
-   ExprNode *expr() { return expr_.get(); }
-   void typeCheck(TypeContext &) override;
-   void print(ostream &out, int indent = 0) const override;
+  const ExprNode *expr() const { return expr_.get(); }
+  ExprNode *expr() { return expr_.get(); }
+  void typeCheck(TypeContext &) override;
+  void print(ostream &out, int indent = 0) const override;
 };
 
 // A command used as a statement is wrapped in a statement node.
 class CmdStmt : public StmtNode {
- private:
-   unique_ptr<CmdNode> cmd_;
+private:
+  unique_ptr<CmdNode> cmd_;
 
- public:
-   CmdStmt(CmdNode *cmd, const SrcLoc &loc)
-      : StmtNode(loc), cmd_(cmd) {}
+public:
+  CmdStmt(CmdNode *cmd, const SrcLoc &loc) : StmtNode(loc), cmd_(cmd) {}
 
-   const CmdNode *cmd() const { return cmd_.get(); }
-   CmdNode *cmd() { return cmd_.get(); }
-   void typeCheck(TypeContext &) override;
-   void print(ostream &out, int indent = 0) const override;
+  const CmdNode *cmd() const { return cmd_.get(); }
+  CmdNode *cmd() { return cmd_.get(); }
+  void typeCheck(TypeContext &) override;
+  void print(ostream &out, int indent = 0) const override;
 };
 
 class IfStmt : public StmtNode {
- private:
-   unique_ptr<ExprNode> cond_;
-   unique_ptr<CompoundStmt> then_;
-   unique_ptr<StmtNode> else_;
+private:
+  unique_ptr<ExprNode> cond_;
+  unique_ptr<CompoundStmt> then_;
+  unique_ptr<StmtNode> else_;
 
- public:
-   // An elif is represented by another IfStmt in the else branch.
-   IfStmt(ExprNode *cond, CompoundStmt *thenStmt, StmtNode *elseStmt,
-          const SrcLoc &loc)
+public:
+  // An elif is represented by another IfStmt in the else branch.
+  IfStmt(ExprNode *cond, CompoundStmt *thenStmt, StmtNode *elseStmt,
+         const SrcLoc &loc)
       : StmtNode(loc), cond_(cond), then_(thenStmt), else_(elseStmt) {}
 
-   const ExprNode *cond() const { return cond_.get(); }
-   ExprNode *cond() { return cond_.get(); }
-   const CompoundStmt *thenStmt() const { return then_.get(); }
-   CompoundStmt *thenStmt() { return then_.get(); }
-   const StmtNode *elseStmt() const { return else_.get(); }
-   StmtNode *elseStmt() { return else_.get(); }
-   void typeCheck(TypeContext &) override;
-   void print(ostream &out, int indent = 0) const override;
+  const ExprNode *cond() const { return cond_.get(); }
+  ExprNode *cond() { return cond_.get(); }
+  const CompoundStmt *thenStmt() const { return then_.get(); }
+  CompoundStmt *thenStmt() { return then_.get(); }
+  const StmtNode *elseStmt() const { return else_.get(); }
+  StmtNode *elseStmt() { return else_.get(); }
+  void typeCheck(TypeContext &) override;
+  void print(ostream &out, int indent = 0) const override;
 };
 
 class WhileStmt : public StmtNode {
- private:
-   unique_ptr<ExprNode> cond_;
-   unique_ptr<CompoundStmt> body_;
+private:
+  unique_ptr<ExprNode> cond_;
+  unique_ptr<CompoundStmt> body_;
 
- public:
-   WhileStmt(ExprNode *cond, CompoundStmt *body, const SrcLoc &loc)
+public:
+  WhileStmt(ExprNode *cond, CompoundStmt *body, const SrcLoc &loc)
       : StmtNode(loc), cond_(cond), body_(body) {}
 
-   const ExprNode *cond() const { return cond_.get(); }
-   ExprNode *cond() { return cond_.get(); }
-   const CompoundStmt *body() const { return body_.get(); }
-   CompoundStmt *body() { return body_.get(); }
-   void typeCheck(TypeContext &) override;
-   void print(ostream &out, int indent = 0) const override;
+  const ExprNode *cond() const { return cond_.get(); }
+  ExprNode *cond() { return cond_.get(); }
+  const CompoundStmt *body() const { return body_.get(); }
+  CompoundStmt *body() { return body_.get(); }
+  void typeCheck(TypeContext &) override;
+  void print(ostream &out, int indent = 0) const override;
 };
 
 class BreakStmt : public StmtNode {
- public:
-   explicit BreakStmt(const SrcLoc &loc) : StmtNode(loc) {}
-   void typeCheck(TypeContext &) override;
-   void print(ostream &out, int indent = 0) const override;
+public:
+  explicit BreakStmt(const SrcLoc &loc) : StmtNode(loc) {}
+  void typeCheck(TypeContext &) override;
+  void print(ostream &out, int indent = 0) const override;
 };
 
 class ContinueStmt : public StmtNode {
- public:
-   explicit ContinueStmt(const SrcLoc &loc) : StmtNode(loc) {}
-   void typeCheck(TypeContext &) override;
-   void print(ostream &out, int indent = 0) const override;
+public:
+  explicit ContinueStmt(const SrcLoc &loc) : StmtNode(loc) {}
+  void typeCheck(TypeContext &) override;
+  void print(ostream &out, int indent = 0) const override;
 };
 
 class DefStmt : public StmtNode {
- private:
-   string name_;
-   vector<unique_ptr<Param>> params_;
-   unique_ptr<CompoundStmt> body_;
+private:
+  string name_;
+  vector<unique_ptr<Param>> params_;
+  unique_ptr<CompoundStmt> body_;
 
- protected:
-   DefStmt(string name, vector<Param *> *params, CompoundStmt *body,
-           const SrcLoc &loc);
-   void printDef(ostream &out, const char *keyword, int indent) const;
+protected:
+  DefStmt(string name, vector<Param *> *params, CompoundStmt *body,
+          const SrcLoc &loc);
+  void printDef(ostream &out, const char *keyword, int indent) const;
 
- public:
-   const string &name() const { return name_; }
-   unsigned arity() const { return params_.size(); }
-   const Param *param(unsigned i) const {
-      return i < params_.size() ? params_[i].get() : nullptr;
-   }
-   Param *param(unsigned i) {
-      return i < params_.size() ? params_[i].get() : nullptr;
-   }
-   const CompoundStmt *body() const { return body_.get(); }
-   CompoundStmt *body() { return body_.get(); }
+public:
+  const string &name() const { return name_; }
+  unsigned arity() const { return params_.size(); }
+  const Param *param(unsigned i) const {
+    return i < params_.size() ? params_[i].get() : nullptr;
+  }
+  Param *param(unsigned i) {
+    return i < params_.size() ? params_[i].get() : nullptr;
+  }
+  const CompoundStmt *body() const { return body_.get(); }
+  CompoundStmt *body() { return body_.get(); }
 };
 
 class FunDefStmt : public DefStmt {
- public:
-   FunDefStmt(string name, vector<Param *> *params, CompoundStmt *body,
-              const SrcLoc &loc)
+public:
+  FunDefStmt(string name, vector<Param *> *params, CompoundStmt *body,
+             const SrcLoc &loc)
       : DefStmt(move(name), params, body, loc) {}
-   void typeCheck(TypeContext &) override;
-   void print(ostream &out, int indent = 0) const override;
+  void typeCheck(TypeContext &) override;
+  void print(ostream &out, int indent = 0) const override;
 };
 
 class CmdDefStmt : public DefStmt {
- public:
-   CmdDefStmt(string name, vector<Param *> *params, CompoundStmt *body,
-              const SrcLoc &loc)
+public:
+  CmdDefStmt(string name, vector<Param *> *params, CompoundStmt *body,
+             const SrcLoc &loc)
       : DefStmt(move(name), params, body, loc) {}
-   void typeCheck(TypeContext &) override;
-   void print(ostream &out, int indent = 0) const override;
+  void typeCheck(TypeContext &) override;
+  void print(ostream &out, int indent = 0) const override;
 };
 
 class PrimitiveCmd : public CmdNode {
- private:
-   unique_ptr<ExprNode> head_;
-   vector<unique_ptr<ExprNode>> args_;
+private:
+  unique_ptr<ExprNode> head_;
+  vector<unique_ptr<ExprNode>> args_;
 
- public:
-   PrimitiveCmd(ExprNode *head, vector<ExprNode *> *args,
-                const SrcLoc &loc);
+public:
+  PrimitiveCmd(ExprNode *head, vector<ExprNode *> *args, const SrcLoc &loc);
 
-   const ExprNode *head() const { return head_.get(); }
-   ExprNode *head() { return head_.get(); }
-   unsigned arity() const { return args_.size(); }
-   const ExprNode *arg(unsigned i) const {
-      return i < args_.size() ? args_[i].get() : nullptr;
-   }
-   ExprNode *arg(unsigned i) {
-      return i < args_.size() ? args_[i].get() : nullptr;
-   }
+  const ExprNode *head() const { return head_.get(); }
+  ExprNode *head() { return head_.get(); }
+  unsigned arity() const { return args_.size(); }
+  const ExprNode *arg(unsigned i) const {
+    return i < args_.size() ? args_[i].get() : nullptr;
+  }
+  ExprNode *arg(unsigned i) {
+    return i < args_.size() ? args_[i].get() : nullptr;
+  }
 
-   void addArg(ExprNode *arg) { args_.emplace_back(arg); }
-   void typeCheck(TypeContext &) override;
-   void print(ostream &out, int indent = 0) const override;
+  void addArg(ExprNode *arg) { args_.emplace_back(arg); }
+  void typeCheck(TypeContext &) override;
+  void print(ostream &out, int indent = 0) const override;
 };
 
 class OpCmd : public CmdNode {
- public:
-   // Command operators also share one tagged node class.
-   enum OpCode { PIPE, AND, OR, BACKGROUND };
+public:
+  // Command operators also share one tagged node class.
+  enum OpCode { PIPE, AND, OR, BACKGROUND };
 
- private:
-   OpCode op_;
-   vector<unique_ptr<CmdNode>> args_;
+private:
+  OpCode op_;
+  vector<unique_ptr<CmdNode>> args_;
 
- public:
-   OpCmd(OpCode op, CmdNode *arg, const SrcLoc &loc);
-   OpCmd(OpCode op, CmdNode *left, CmdNode *right,
-         const SrcLoc &loc);
+public:
+  OpCmd(OpCode op, CmdNode *arg, const SrcLoc &loc);
+  OpCmd(OpCode op, CmdNode *left, CmdNode *right, const SrcLoc &loc);
 
-   OpCode op() const { return op_; }
-   unsigned arity() const { return args_.size(); }
-   const CmdNode *arg(unsigned i) const {
-      return i < args_.size() ? args_[i].get() : nullptr;
-   }
-   CmdNode *arg(unsigned i) {
-      return i < args_.size() ? args_[i].get() : nullptr;
-   }
+  OpCode op() const { return op_; }
+  unsigned arity() const { return args_.size(); }
+  const CmdNode *arg(unsigned i) const {
+    return i < args_.size() ? args_[i].get() : nullptr;
+  }
+  CmdNode *arg(unsigned i) {
+    return i < args_.size() ? args_[i].get() : nullptr;
+  }
 
-   void typeCheck(TypeContext &) override;
-   void print(ostream &out, int indent = 0) const override;
+  void typeCheck(TypeContext &) override;
+  void print(ostream &out, int indent = 0) const override;
 };
 
 class FileRedirCmd : public CmdNode {
- public:
-   enum RedirType { INPUT, OUTPUT, APPEND };
+public:
+  enum RedirType { INPUT, OUTPUT, APPEND };
 
- private:
-   RedirType type_;
-   unique_ptr<CmdNode> cmd_;
-   unique_ptr<ExprNode> file_;
+private:
+  RedirType type_;
+  unique_ptr<CmdNode> cmd_;
+  unique_ptr<ExprNode> file_;
 
- public:
-   FileRedirCmd(RedirType type, CmdNode *cmd, ExprNode *file,
-                const SrcLoc &loc)
+public:
+  FileRedirCmd(RedirType type, CmdNode *cmd, ExprNode *file, const SrcLoc &loc)
       : CmdNode(loc), type_(type), cmd_(cmd), file_(file) {}
 
-   RedirType type() const { return type_; }
-   const CmdNode *cmd() const { return cmd_.get(); }
-   CmdNode *cmd() { return cmd_.get(); }
-   const ExprNode *file() const { return file_.get(); }
-   ExprNode *file() { return file_.get(); }
-   void typeCheck(TypeContext &) override;
-   void print(ostream &out, int indent = 0) const override;
+  RedirType type() const { return type_; }
+  const CmdNode *cmd() const { return cmd_.get(); }
+  CmdNode *cmd() { return cmd_.get(); }
+  const ExprNode *file() const { return file_.get(); }
+  ExprNode *file() { return file_.get(); }
+  void typeCheck(TypeContext &) override;
+  void print(ostream &out, int indent = 0) const override;
 };
 
 #endif

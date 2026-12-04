@@ -13,40 +13,39 @@ using namespace std;
  * and print in Value.C so callers never manage the union directly.
  */
 class Value {
- public:
-   enum ValueType { INT_VALUE, STRING_VALUE, BOOL_VALUE };
+public:
+  enum ValueType { INT_VALUE, STRING_VALUE, BOOL_VALUE };
 
- private:
-   ValueType type_;
-   union {
-      long integer_;
-      string *string_;
-      bool boolean_;
-   };
+private:
+  ValueType type_;
+  union {
+    long integer_;
+    string *string_;
+    bool boolean_;
+  };
 
- public:
-   explicit Value(long value);
-   explicit Value(const string &value);
-   explicit Value(bool value);
-   Value(const Value &other);
-   Value(Value &&other) noexcept;
-   ~Value();
+public:
+  explicit Value(long value);
+  explicit Value(const string &value);
+  explicit Value(bool value);
+  Value(const Value &other);
+  Value(Value &&other) noexcept;
+  ~Value();
 
-   Value &operator=(const Value &other);
-   Value &operator=(Value &&other) noexcept;
+  Value &operator=(const Value &other);
+  Value &operator=(Value &&other) noexcept;
 
-   ValueType type() const { return type_; }
-   long integer() const;
-   const string &stringValue() const;
-   bool boolean() const;
+  ValueType type() const { return type_; }
+  long integer() const;
+  const string &stringValue() const;
+  bool boolean() const;
 
-   void print(ostream &out) const;
+  void print(ostream &out) const;
 };
 
-inline ostream &operator<<(ostream &out, const Value &value)
-{
-   value.print(out);
-   return out;
+inline ostream &operator<<(ostream &out, const Value &value) {
+  value.print(out);
+  return out;
 }
 
 #endif

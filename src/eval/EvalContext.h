@@ -9,10 +9,10 @@
  * TypeContext.
  */
 class EvalContext {
- public:
-   EvalContext() = default;
-   EvalContext(const EvalContext &) = delete;
-   EvalContext &operator=(const EvalContext &) = delete;
+public:
+  EvalContext() = default;
+  EvalContext(const EvalContext &) = delete;
+  EvalContext &operator=(const EvalContext &) = delete;
 };
 
 class CompoundStmt;

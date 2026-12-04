@@ -21,28 +21,25 @@
  */
 
 const Binding *BindingStore::make(Binding::Kind kind, string name,
-                                  const Binding *owner, const DefStmt *def)
-{
-   // A definition is exactly what FUNCTION and COMMAND have; catching a
-   // mismatch here is cheaper than finding it while running.
-   bool needsDef = kind == Binding::FUNCTION || kind == Binding::COMMAND;
-   if (needsDef != (def != nullptr))
-      throw logic_error("BindingStore::make: '" + name + "' "
-                        + (needsDef ? "needs" : "cannot have")
-                        + " a definition");
+                                  const Binding *owner, const DefStmt *def) {
+  // A definition is exactly what FUNCTION and COMMAND have; catching a
+  // mismatch here is cheaper than finding it while running.
+  bool needsDef = kind == Binding::FUNCTION || kind == Binding::COMMAND;
+  if (needsDef != (def != nullptr))
+    throw logic_error("BindingStore::make: '" + name + "' " +
+                      (needsDef ? "needs" : "cannot have") + " a definition");
 
-   // Binding's constructor is private and make_unique is not a friend, so
-   // `new` it here and hand it to a unique_ptr at once.
-   unique_ptr<Binding> owned(new Binding(kind, move(name), owner, def));
-   const Binding *binding = owned.get();
-   bindings_.push_back(move(owned));
-   return binding;
+  // Binding's constructor is private and make_unique is not a friend, so
+  // `new` it here and hand it to a unique_ptr at once.
+  unique_ptr<Binding> owned(new Binding(kind, move(name), owner, def));
+  const Binding *binding = owned.get();
+  bindings_.push_back(move(owned));
+  return binding;
 }
 
-BindingStore &bindings()
-{
-   // A function-local static, like checkContext(): built on the first call,
-   // destroyed at exit.
-   static BindingStore store;
-   return store;
+BindingStore &bindings() {
+  // A function-local static, like checkContext(): built on the first call,
+  // destroyed at exit.
+  static BindingStore store;
+  return store;
 }

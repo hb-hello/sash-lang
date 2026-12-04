@@ -29,37 +29,37 @@ class DefStmt;
 class BindingStore;
 
 class Binding {
- public:
-   enum Kind {
-      VARIABLE,   // a variable, parameter or argv
-      FUNCTION,   // a fun
-      COMMAND,    // a cmd
-      BUILTIN,    // a built-in function
-   };
+public:
+  enum Kind {
+    VARIABLE, // a variable, parameter or argv
+    FUNCTION, // a fun
+    COMMAND,  // a cmd
+    BUILTIN,  // a built-in function
+  };
 
-   const Kind kind;
+  const Kind kind;
 
-   // The name as written, for debugging output only: the evaluator never
-   // looks anything up by it, except a BUILTIN's implementation (below).
-   const string name;
+  // The name as written, for debugging output only: the evaluator never
+  // looks anything up by it, except a BUILTIN's implementation (below).
+  const string name;
 
-   // The FUNCTION or COMMAND whose body declares this name, or nullptr for
-   // one declared at top level (in GLOBAL, or a block or loop there) and
-   // for built-ins. For a VARIABLE this picks its frame: nullptr is the one
-   // global frame, anything else the frame of the current call of owner.
-   const Binding *const owner;
+  // The FUNCTION or COMMAND whose body declares this name, or nullptr for
+  // one declared at top level (in GLOBAL, or a block or loop there) and
+  // for built-ins. For a VARIABLE this picks its frame: nullptr is the one
+  // global frame, anything else the frame of the current call of owner.
+  const Binding *const owner;
 
-   // FUNCTION or COMMAND: the definition, whose parameters to bind and body
-   // to run on a call. nullptr for every other kind.
-   const DefStmt *const def;
+  // FUNCTION or COMMAND: the definition, whose parameters to bind and body
+  // to run on a call. nullptr for every other kind.
+  const DefStmt *const def;
 
-   Binding(const Binding &) = delete;
-   Binding &operator=(const Binding &) = delete;
+  Binding(const Binding &) = delete;
+  Binding &operator=(const Binding &) = delete;
 
- private:
-   // Only BindingStore makes bindings, and it owns every one it makes.
-   friend class BindingStore;
-   Binding(Kind k, string n, const Binding *o, const DefStmt *d)
+private:
+  // Only BindingStore makes bindings, and it owns every one it makes.
+  friend class BindingStore;
+  Binding(Kind k, string n, const Binding *o, const DefStmt *d)
       : kind(k), name(move(n)), owner(o), def(d) {}
 };
 
@@ -71,20 +71,20 @@ class Binding {
 // SymbolStore do for types and symbols. Neither phase owns it: the checker
 // fills it, the evaluator reads it, and it lives as long as the process.
 class BindingStore {
- private:
-   vector<unique_ptr<Binding>> bindings_;
+private:
+  vector<unique_ptr<Binding>> bindings_;
 
- public:
-   BindingStore() = default;
-   BindingStore(const BindingStore &) = delete;
-   BindingStore &operator=(const BindingStore &) = delete;
+public:
+  BindingStore() = default;
+  BindingStore(const BindingStore &) = delete;
+  BindingStore &operator=(const BindingStore &) = delete;
 
-   // A new Binding, owned by this store. def is required for FUNCTION and
-   // COMMAND and must be nullptr otherwise.
-   const Binding *make(Binding::Kind kind, string name,
-                       const Binding *owner, const DefStmt *def = nullptr);
+  // A new Binding, owned by this store. def is required for FUNCTION and
+  // COMMAND and must be nullptr otherwise.
+  const Binding *make(Binding::Kind kind, string name, const Binding *owner,
+                      const DefStmt *def = nullptr);
 
-   const vector<unique_ptr<Binding>> &all() const { return bindings_; }
+  const vector<unique_ptr<Binding>> &all() const { return bindings_; }
 };
 
 // The store every binding in this process lives in: created on first use

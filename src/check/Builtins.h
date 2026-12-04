@@ -26,16 +26,16 @@ class TypeContext;
  *                               picks the result type
  */
 struct BuiltinInfo : FunInfo {
-   using FunInfo::FunInfo;
+  using FunInfo::FunInfo;
 
-   // The function type for this call: by default a fresh instance of the
-   // scheme.
-   virtual const Type *callType(const vector<ExprNode *> &args,
-                                TypeContext &ctx) const;
+  // The function type for this call: by default a fresh instance of the
+  // scheme.
+  virtual const Type *callType(const vector<ExprNode *> &args,
+                               TypeContext &ctx) const;
 
-   // Checks beyond the types, after the arguments have been checked against
-   // callType: by default none.
-   virtual void checkArgs(const vector<ExprNode *> &, TypeContext &) const {}
+  // Checks beyond the types, after the arguments have been checked against
+  // callType: by default none.
+  virtual void checkArgs(const vector<ExprNode *> &, TypeContext &) const {}
 };
 
 // Declares every built-in in ctx's current scope, which must be BUILTINS,

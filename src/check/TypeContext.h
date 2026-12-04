@@ -41,75 +41,74 @@ class CompoundStmt;
  * bindings it made, do stay.
  */
 class TypeContext {
- private:
-   TypeStore types_;
-   SymbolStore symbols_;
-   ScopeStack<SymInfo> scopes_;
-   bool alwaysReturns_ = false;
+private:
+  TypeStore types_;
+  SymbolStore symbols_;
+  ScopeStack<SymInfo> scopes_;
+  bool alwaysReturns_ = false;
 
- public:
-   // Opens the BUILTINS scope, declares the built-ins in it (declareBuiltins
-   // in Builtins.h), then opens the GLOBAL scope.
-   TypeContext();
-   TypeContext(const TypeContext &) = delete;
-   TypeContext &operator=(const TypeContext &) = delete;
+public:
+  // Opens the BUILTINS scope, declares the built-ins in it (declareBuiltins
+  // in Builtins.h), then opens the GLOBAL scope.
+  TypeContext();
+  TypeContext(const TypeContext &) = delete;
+  TypeContext &operator=(const TypeContext &) = delete;
 
-   TypeStore &types() { return types_; }
-   const TypeStore &types() const { return types_; }
-   const SymbolStore &symbols() const { return symbols_; }
-   // For entering and exiting scopes. Declare and look up names through the
-   // members below, which apply sash's rules.
-   ScopeStack<SymInfo> &scopes() { return scopes_; }
-   const ScopeStack<SymInfo> &scopes() const { return scopes_; }
+  TypeStore &types() { return types_; }
+  const TypeStore &types() const { return types_; }
+  const SymbolStore &symbols() const { return symbols_; }
+  // For entering and exiting scopes. Declare and look up names through the
+  // members below, which apply sash's rules.
+  ScopeStack<SymInfo> &scopes() { return scopes_; }
+  const ScopeStack<SymInfo> &scopes() const { return scopes_; }
 
-   // --- Names -------------------------------------------------------------
-   // Declares name in the current scope as a new Sym built from name and
-   // args, owned by symbols(), and returns it; nullptr, creating nothing,
-   // if that scope already declares name:
-   //    ctx.declare<VarInfo>(name, loc, type)
-   template<class Sym, class... Args>
-   Sym *declare(const string &name, Args &&...args) {
-      if (scopes_.lookupLocal(name) != nullptr)
-         return nullptr;
-      Sym *sym = symbols_.make<Sym>(name, forward<Args>(args)...);
-      sym->owner = scopes_.owner();
-      scopes_.declare(name, sym);
-      return sym;
-   }
-   // The visible declaration of name, or nullptr. (For the current scope
-   // alone, use scopes().lookupLocal.) Lookup walks outward from
-   // the current scope. Once it has left a DEFINITION scope, variables are
-   // hidden until it reaches GLOBAL: a fun or cmd sees only its own
-   // variables and the global ones. Functions and commands of every
-   // enclosing scope stay visible. If hidden is given, it reports whether
-   // name was skipped as such a hidden variable.
-   SymInfo *lookup(const string &name, bool *hidden = nullptr) const;
-   // The visible declaration of name if it is a Sym (VarInfo, FunInfo or
-   // CmdInfo), else nullptr, also when name is visible as another kind:
-   //    if (VarInfo *var = ctx.lookupAs<VarInfo>(name)) ...
-   template<class Sym>
-   Sym *lookupAs(const string &name) const {
-      return dynamic_cast<Sym *>(lookup(name));
-   }
-   // Reserved names (the built-ins, in the outermost scope) cannot be
-   // assigned, used as a parameter, or defined as a fun or cmd.
-   bool isReserved(const string &name) const {
-      return scopes_.lookupIn(0, name) != nullptr;
-   }
+  // --- Names -------------------------------------------------------------
+  // Declares name in the current scope as a new Sym built from name and
+  // args, owned by symbols(), and returns it; nullptr, creating nothing,
+  // if that scope already declares name:
+  //    ctx.declare<VarInfo>(name, loc, type)
+  template <class Sym, class... Args>
+  Sym *declare(const string &name, Args &&...args) {
+    if (scopes_.lookupLocal(name) != nullptr)
+      return nullptr;
+    Sym *sym = symbols_.make<Sym>(name, forward<Args>(args)...);
+    sym->owner = scopes_.owner();
+    scopes_.declare(name, sym);
+    return sym;
+  }
+  // The visible declaration of name, or nullptr. (For the current scope
+  // alone, use scopes().lookupLocal.) Lookup walks outward from
+  // the current scope. Once it has left a DEFINITION scope, variables are
+  // hidden until it reaches GLOBAL: a fun or cmd sees only its own
+  // variables and the global ones. Functions and commands of every
+  // enclosing scope stay visible. If hidden is given, it reports whether
+  // name was skipped as such a hidden variable.
+  SymInfo *lookup(const string &name, bool *hidden = nullptr) const;
+  // The visible declaration of name if it is a Sym (VarInfo, FunInfo or
+  // CmdInfo), else nullptr, also when name is visible as another kind:
+  //    if (VarInfo *var = ctx.lookupAs<VarInfo>(name)) ...
+  template <class Sym> Sym *lookupAs(const string &name) const {
+    return dynamic_cast<Sym *>(lookup(name));
+  }
+  // Reserved names (the built-ins, in the outermost scope) cannot be
+  // assigned, used as a parameter, or defined as a fun or cmd.
+  bool isReserved(const string &name) const {
+    return scopes_.lookupIn(0, name) != nullptr;
+  }
 
-   // --- Returns -----------------------------------------------------------
-   // Whether the statement just checked returns on every path through it.
-   // Statement typeCheck returns void, so each statement reports this here
-   // for the missing-return check; CompoundStmt resets it before each one.
-   void setAlwaysReturns(bool value) { alwaysReturns_ = value; }
-   bool alwaysReturns() const { return alwaysReturns_; }
+  // --- Returns -----------------------------------------------------------
+  // Whether the statement just checked returns on every path through it.
+  // Statement typeCheck returns void, so each statement reports this here
+  // for the missing-return check; CompoundStmt resets it before each one.
+  void setAlwaysReturns(bool value) { alwaysReturns_ = value; }
+  bool alwaysReturns() const { return alwaysReturns_; }
 
-   // --- Type Checks -------------------------------------------------------
-   // types().unify, or a type error at loc naming both types.
-   void expect(const Type *actual, const Type *expected, const SrcLoc &loc,
-               const string &what);
-   // Reports a type error at loc by throwing; driver.cpp prints the message.
-   [[noreturn]] void error(const SrcLoc &loc, const string &message) const;
+  // --- Type Checks -------------------------------------------------------
+  // types().unify, or a type error at loc naming both types.
+  void expect(const Type *actual, const Type *expected, const SrcLoc &loc,
+              const string &what);
+  // Reports a type error at loc by throwing; driver.cpp prints the message.
+  [[noreturn]] void error(const SrcLoc &loc, const string &message) const;
 };
 
 // Prints every symbol except the built-ins, in order of declaration, each

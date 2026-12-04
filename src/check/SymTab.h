@@ -15,43 +15,41 @@ using namespace std;
  * pointers, so an entry must outlive the table containing it. No individual
  * removal is needed: a scope and its entries are discarded together.
  */
-template<class Entry>
-class SymTab {
- public:
-   using iterator = typename vector<Entry *>::iterator;
-   using const_iterator = typename vector<Entry *>::const_iterator;
+template <class Entry> class SymTab {
+public:
+  using iterator = typename vector<Entry *>::iterator;
+  using const_iterator = typename vector<Entry *>::const_iterator;
 
-   Entry *lookup(const string &name) const {
-      auto found = byName_.find(name);
-      return found == byName_.end() ? nullptr : found->second;
-   }
+  Entry *lookup(const string &name) const {
+    auto found = byName_.find(name);
+    return found == byName_.end() ? nullptr : found->second;
+  }
 
-   // False means that name already has a declaration in this scope.
-   bool insert(const string &name, Entry *entry) {
-      auto [found, inserted] = byName_.emplace(name, entry);
-      if (!inserted)
-         return false;
-      try {
-         declarations_.push_back(entry);
-      }
-      catch (...) {
-         byName_.erase(found);
-         throw;
-      }
-      return true;
-   }
+  // False means that name already has a declaration in this scope.
+  bool insert(const string &name, Entry *entry) {
+    auto [found, inserted] = byName_.emplace(name, entry);
+    if (!inserted)
+      return false;
+    try {
+      declarations_.push_back(entry);
+    } catch (...) {
+      byName_.erase(found);
+      throw;
+    }
+    return true;
+  }
 
-   size_t size() const { return declarations_.size(); }
-   bool empty() const { return declarations_.empty(); }
+  size_t size() const { return declarations_.size(); }
+  bool empty() const { return declarations_.empty(); }
 
-   iterator begin() { return declarations_.begin(); }
-   iterator end() { return declarations_.end(); }
-   const_iterator begin() const { return declarations_.begin(); }
-   const_iterator end() const { return declarations_.end(); }
+  iterator begin() { return declarations_.begin(); }
+  iterator end() { return declarations_.end(); }
+  const_iterator begin() const { return declarations_.begin(); }
+  const_iterator end() const { return declarations_.end(); }
 
- private:
-   unordered_map<string, Entry *> byName_;
-   vector<Entry *> declarations_;
+private:
+  unordered_map<string, Entry *> byName_;
+  vector<Entry *> declarations_;
 };
 
 #endif

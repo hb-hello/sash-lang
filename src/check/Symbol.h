@@ -38,36 +38,36 @@ class Binding;
 class SymbolStore;
 
 struct SymInfo {
-   string name;
-   SrcLoc loc;
+  string name;
+  SrcLoc loc;
 
-   // The fun or cmd (a FunInfo or CmdInfo) whose body declares this name,
-   // or nullptr at top level and for built-ins. Set when it is declared.
-   const SymInfo *owner = nullptr;
+  // The fun or cmd (a FunInfo or CmdInfo) whose body declares this name,
+  // or nullptr at top level and for built-ins. Set when it is declared.
+  const SymInfo *owner = nullptr;
 
-   // What this name currently refers to at run time (Binding.h), set by the
-   // checker right after declaring it. A redefinition of a fun or cmd points
-   // this at a new Binding; nodes checked before keep the old one.
-   const Binding *binding = nullptr;
+  // What this name currently refers to at run time (Binding.h), set by the
+  // checker right after declaring it. A redefinition of a fun or cmd points
+  // this at a new Binding; nodes checked before keep the old one.
+  const Binding *binding = nullptr;
 
-   SymInfo(const SymInfo &) = delete;
-   SymInfo &operator=(const SymInfo &) = delete;
-   virtual ~SymInfo() = default;
+  SymInfo(const SymInfo &) = delete;
+  SymInfo &operator=(const SymInfo &) = delete;
+  virtual ~SymInfo() = default;
 
- protected:
-   friend class SymbolStore;
-   SymInfo(string n, const SrcLoc &l) : name(move(n)), loc(l) {}
+protected:
+  friend class SymbolStore;
+  SymInfo(string n, const SrcLoc &l) : name(move(n)), loc(l) {}
 };
 
 // A variable or parameter. Its type is monomorphic: every use shares it,
 // because a container held in a variable can be changed in place.
 struct VarInfo : SymInfo {
-   const Type *type;
-   bool readOnly;                       // cannot be assigned (argv)
+  const Type *type;
+  bool readOnly; // cannot be assigned (argv)
 
- private:
-   friend class SymbolStore;
-   VarInfo(string n, const SrcLoc &l, const Type *t, bool ro = false)
+private:
+  friend class SymbolStore;
+  VarInfo(string n, const SrcLoc &l, const Type *t, bool ro = false)
       : SymInfo(move(n), l), type(t), readOnly(ro) {}
 };
 
@@ -79,33 +79,32 @@ struct VarInfo : SymInfo {
 // adds the checks some of them need for their calls. Nothing here depends
 // on those checks.
 struct FunInfo : SymInfo {
-   Scheme scheme;
+  Scheme scheme;
 
- protected:
-   friend class SymbolStore;
-   FunInfo(string n, const SrcLoc &l, Scheme s)
+protected:
+  friend class SymbolStore;
+  FunInfo(string n, const SrcLoc &l, Scheme s)
       : SymInfo(move(n), l), scheme(move(s)) {}
 };
 
 // A defined command: String * ... * String -> int, one String per named
 // parameter. Its type is never polymorphic.
 struct CmdInfo : SymInfo {
-   const Type *type;
+  const Type *type;
 
- private:
-   friend class SymbolStore;
-   CmdInfo(string n, const SrcLoc &l, const Type *t)
+private:
+  friend class SymbolStore;
+  CmdInfo(string n, const SrcLoc &l, const Type *t)
       : SymInfo(move(n), l), type(t) {}
 };
 
 // "variable", "function" or "command", for messages and printing.
-inline const char *kindName(const SymInfo &sym)
-{
-   if (dynamic_cast<const VarInfo *>(&sym) != nullptr)
-      return "variable";
-   if (dynamic_cast<const FunInfo *>(&sym) != nullptr)
-      return "function";
-   return "command";
+inline const char *kindName(const SymInfo &sym) {
+  if (dynamic_cast<const VarInfo *>(&sym) != nullptr)
+    return "variable";
+  if (dynamic_cast<const FunInfo *>(&sym) != nullptr)
+    return "function";
+  return "command";
 }
 
 // Creates and owns every symbol, in order of creation, the way TypeStore
@@ -113,25 +112,24 @@ inline const char *kindName(const SymInfo &sym)
 // TypeContext::declare creates symbols here and makes them visible in the
 // current scope.
 class SymbolStore {
- private:
-   vector<unique_ptr<SymInfo>> symbols_;
+private:
+  vector<unique_ptr<SymInfo>> symbols_;
 
- public:
-   SymbolStore() = default;
-   SymbolStore(const SymbolStore &) = delete;
-   SymbolStore &operator=(const SymbolStore &) = delete;
+public:
+  SymbolStore() = default;
+  SymbolStore(const SymbolStore &) = delete;
+  SymbolStore &operator=(const SymbolStore &) = delete;
 
-   // A new Sym built from args, owned by this store. (make_unique is not a
-   // friend of the symbols, so it cannot call their constructors.)
-   template<class Sym, class... Args>
-   Sym *make(Args &&...args) {
-      unique_ptr<Sym> owned(new Sym(forward<Args>(args)...));
-      Sym *sym = owned.get();
-      symbols_.push_back(move(owned));
-      return sym;
-   }
+  // A new Sym built from args, owned by this store. (make_unique is not a
+  // friend of the symbols, so it cannot call their constructors.)
+  template <class Sym, class... Args> Sym *make(Args &&...args) {
+    unique_ptr<Sym> owned(new Sym(forward<Args>(args)...));
+    Sym *sym = owned.get();
+    symbols_.push_back(move(owned));
+    return sym;
+  }
 
-   const vector<unique_ptr<SymInfo>> &all() const { return symbols_; }
+  const vector<unique_ptr<SymInfo>> &all() const { return symbols_; }
 };
 
 #endif
