@@ -36,6 +36,7 @@ using namespace std;
  * eval remains a placeholder for a later assignment.
  */
 
+class Bindings;
 class CmdNode;
 class CompoundStmt;
 class EvalContext;
@@ -109,7 +110,20 @@ public:
   void print(ostream &out, int indent = 0) const override;
 };
 
-class VarExpr : public ExprNode {
+// A node that needs attributes bound to it during checking or evaluation
+class Bound {
+private:
+  // Borrowed from the CheckContext's BindingsStore;
+  Bindings *bindings_ = nullptr;
+
+public:
+  Bindings *bindings() const { return bindings_; }
+  // Journaled, so a failed input leaves its nodes without dangling
+  // pointers.
+  void bind(CheckContext &, Bindings *bindings);
+};
+
+class VarExpr : public ExprNode, public Bound {
 private:
   string name_;
 
@@ -117,6 +131,8 @@ public:
   VarExpr(string name, const SrcLoc &loc) : ExprNode(loc), name_(move(name)) {}
 
   const string &name() const { return name_; }
+  // Finds the declaration this name refers to, binds it, and returns it.
+  Bindings *resolve(CheckContext &);
   const Type *check(CheckContext &) override;
   void print(ostream &out, int indent = 0) const override;
 };
@@ -163,6 +179,10 @@ public:
   const Type *check(CheckContext &) override;
   void print(ostream &out, int indent = 0) const override;
 };
+
+// The operator as written in source ("+", "++", "&&"), for printing and
+// messages.
+const char *opText(OpExpr::OpCode op);
 
 class InvocationExpr : public ExprNode {
 private:
@@ -273,7 +293,7 @@ public:
 };
 
 // Parameters are objects so later phases can attach individual information.
-class Param : public ProgramElem {
+class Param : public ProgramElem, public Bound {
 private:
   string name_;
 

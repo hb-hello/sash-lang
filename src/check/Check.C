@@ -1,58 +1,14 @@
 #include "Ast.h"
+#include "Attributes.h"
 #include "Builtins.h"
 #include "CheckContext.h"
 
+#include <cassert>
 #include <stdexcept>
 
 /*
- * Semantic checks implementation
- *
- * The check phase: name resolution, scope rules, type checking, and the
- * flow checks (break placement, missing returns). It works on the stores
- * CheckContext owns. Helpers it needs are written here, in the anonymous
- * namespace. Move one into CheckContext (or a shared header) only once a
- * second file needs it. Builtins.C is the likely first: it needs error, and
- * declareBuiltins needs declare.
- *
- * Helpers to write, beyond the ones the node comments below name
- * (checkValue, checkCall, checkBlock, checkCondition, checkCmdArg,
- * returnType, inLoop, rejectReserved):
- *
- *   declare(ctx, name)
- *     Interns name (ctx.symbols().insert), and returns nullptr if the
- *     current scope already declares it (scopes().lookupLocal). Otherwise
- *     it makes a fresh Bindings (ctx.bindings().make()), inserts it in the
- *     current scope, and returns it for the caller to attach attributes.
- *
- *   lookup(ctx, name, hidden)
- *     symbols().find(name): nullptr for a name never interned. Walk the
- *     scopes from inner to outer, querying checker attributes to apply the
- *     visibility rule. After crossing a DEFINITION boundary, enclosing
- *     variables are hidden until GLOBAL, but functions and commands stay
- *     visible. Report a skipped variable through hidden, so callers can say
- *     why the name is not visible.
- *
- *   expect(ctx, actual, expected, loc, what)
- *     If types().unify(actual, expected) succeeds, return. Otherwise name
- *     both types with one printer (so a shared variable has one name in
- *     both) and error(loc, what + " has type " + actual + ", expected " +
- *     expected). The printed types may include bindings unify made before
- *     the mismatch.
- *
- *   error(loc, message)
- *     Throws runtime_error("<line>:<column>: " + message). Needs no
- *     context. Checking stops at the first error. The ScopeStack::Guard and
- *     TypeStore::LevelGuard objects being unwound close their scopes and
- *     levels, and checkProgram's transaction rolls back the input.
- *
- *   rejectReserved(ctx, name, loc)
- *     A name declared in BUILTINS (scope 0, scopes().lookupIn(0, symbol))
- *     cannot be assigned, used as a parameter, or defined as a fun or cmd.
- *
- * Always returns: whether a statement returns on every path through it,
- * for the missing-return check in FunDefStmt. The statement comments below
- * say what each one reports. How it is reported is still open: a bool
- * result from StmtNode::check, or a flag kept here during the walk.
+ * The semantic check phase: name resolution, scope rules, type checking, and
+ * the flow checks (break placement, missing returns).
  */
 
 namespace {
@@ -64,11 +20,106 @@ namespace {
 // Reports a check error at loc. Checking stops at the first one: the throw
 // unwinds every Guard, checkProgram's transaction rolls the input back, and
 // the driver prints what(). Same "line:column: message" form as yyerror.
-// TODO: drop [[maybe_unused]] once a check uses it.
-[[maybe_unused]] [[noreturn]] void error(const SrcLoc &loc,
-                                         const string &message) {
+[[noreturn]] void error(const SrcLoc &loc, const string &message) {
   throw runtime_error(to_string(loc.line) + ":" + to_string(loc.column) + ": " +
                       message);
+}
+
+// Checks expr where its result is used as a value, so its type must never
+// be void. what names it in the message ("list element").
+const Type *checkNotVoid(CheckContext &ctx, ExprNode *expr,
+                         const string &what) {
+  const Type *type = expr->check(ctx);
+  if (!ctx.types().forbidKind(type, Type::VOID))
+    error(expr->loc(), what + " has no value");
+  return type;
+}
+
+// Unifies actual with the type its position requires, or reports
+// "<item> has type <actual>, expected <expected>" at loc. item names the
+// position: "list element", "dictionary key", "argument 2 of 'f'". Both
+// types are printed with one printer, so a shared variable has one name in
+// both; they may include bindings unify made before it failed.
+void requireType(CheckContext &ctx, const Type *actual, const Type *expected,
+                 const SrcLoc &loc, const string &item) {
+  if (ctx.types().unify(actual, expected))
+    return;
+  auto [actualText, expectedText] = typeStrings(actual, expected);
+  error(loc, item + " has type " + actualText + ", expected " + expectedText);
+}
+
+// Declares name in the current scope as a kind with type scheme, declared
+// by node, and returns its new Bindings; nullptr if the current scope
+// already declares name (enclosing scopes do not count: an inner
+// declaration hides an outer one).
+// journaled: a failed input removes the declaration.
+Bindings *declare(CheckContext &ctx, const string &name, NameKind kind,
+                  const Scheme &scheme, ProgramElem *node) {
+  assert(node);
+  const Symbol *symbol = ctx.symbols().insert(name);
+  if (ctx.scopes().lookupLocal(symbol))
+    return nullptr;
+  Bindings *bindings = ctx.bindings().make();
+  bindings->insert(kind);
+  bindings->insert(scheme);
+  bindings->insert(node->loc());
+  bindings->insert<ProgramElem *>(node);
+  ctx.scopes().insert(symbol, bindings);
+  return bindings;
+}
+
+// The declaration name refers to from the current scope, or nullptr.
+// Scopes are searched from inner to outer. Once the search has left a
+// DEFINITION scope (a fun or cmd body), variables of the scopes around it
+// are hidden, except GLOBAL's; functions and commands stay visible. A
+// hidden variable is skipped and reported through hidden, so the caller
+// can say why the name is not visible.
+Bindings *lookup(const CheckContext &ctx, const string &name,
+                 bool *hidden = nullptr) {
+  if (hidden)
+    *hidden = false;
+  const Symbol *symbol = ctx.symbols().find(name);
+  if (!symbol)
+    return nullptr; // never declared anywhere
+  const ScopeStack &scopes = ctx.scopes();
+  bool leftDefinition = false;
+  for (size_t i = scopes.depth(); i-- > 0;) {
+    if (Bindings *bindings = scopes.lookupIn(i, symbol)) {
+      bool isVariable = *bindings->get<NameKind>() == NameKind::VARIABLE;
+      if (!leftDefinition || !isVariable || scopes.kind(i) == ScopeKind::GLOBAL)
+        return bindings;
+      if (hidden)
+        *hidden = true;
+    }
+    if (scopes.kind(i) == ScopeKind::DEFINITION)
+      leftDefinition = true;
+  }
+  return nullptr;
+}
+
+// Checks a call of the function declared by bindings, named name, with
+// args, and returns the type of its result. Each call instantiates the
+// function's scheme, so calls of a polymorphic function are independent.
+// TODO: built-ins (BuiltinChecks::callType for the type, checkArgs after
+// the arguments) once they are declared.
+const Type *checkFunctionCall(CheckContext &ctx, const string &name,
+                              Bindings *bindings,
+                              const vector<unique_ptr<ExprNode>> &args,
+                              const SrcLoc &loc) {
+  const Type *fun = resolve(ctx.types().instantiate(*bindings->get<Scheme>()));
+  assert(fun->isFun() && "a function's scheme is a function type");
+
+  if (fun->arity() != args.size())
+    error(loc, "'" + name + "' expects " + to_string(fun->arity()) +
+                   (fun->arity() == 1 ? " argument" : " arguments") +
+                   ", found " + to_string(args.size()));
+
+  for (size_t i = 0; i < args.size(); ++i) {
+    string item = "argument " + to_string(i + 1) + " of '" + name + "'";
+    const Type *type = checkNotVoid(ctx, args[i].get(), item);
+    requireType(ctx, type, fun->param(i), args[i]->loc(), item);
+  }
+  return fun->result();
 }
 
 } // namespace
@@ -89,91 +140,161 @@ const Type *ValueExpr::check(CheckContext &ctx) {
   throw logic_error("ValueExpr with an unknown value tag");
 }
 
-const Type *VarExpr::check([[maybe_unused]] CheckContext &ctx) {
-  // A name used as a value. Resolve ctx.lookup(name) and query its
-  // attributes. For a variable, use its shared type without instantiation.
-  // Otherwise the name must
-  // be a function, and a bare function name is a call with no arguments:
-  // checkCall(this, {}, loc, ctx). checkCall reports a name that is not
-  // visible at all, or a command, or a hidden variable of an enclosing
-  // definition.
-  notYet("VarExpr::check");
+void Bound::bind(CheckContext &ctx, Bindings *bindings) {
+  ctx.undoLog().assign(bindings_, bindings);
 }
 
-const Type *OpExpr::check([[maybe_unused]] CheckContext &ctx) {
-  // Check each operand with checkValue, naming it in messages as
-  // "operand of <op>" (unary) or "left/right operand of <op>"; then by
-  // operator:
-  //   - (unary and binary), *, /, %, +    every operand int; result int
-  //   !, &&, ||                           every operand bool; result bool
-  //   ++                                  both operands one container type
-  //                                       cont(K,V,D,S) with fresh
-  //                                       variables (strings with strings,
-  //                                       lists with lists of the same
-  //                                       element); result that type
-  //   ==, !=, <, <=, >, >=                both operands one fresh variable
-  //                                       (any type, the same on both
-  //                                       sides); result bool
-  // Each operand is matched with ctx.expect, so a mismatch reports the
-  // operand's type and the expected one.
-  notYet("OpExpr::check");
+Bindings *VarExpr::resolve(CheckContext &ctx) {
+  bool hidden;
+  Bindings *bindings = lookup(ctx, name_, &hidden);
+  if (!bindings) {
+    if (hidden)
+      error(loc(), "variable '" + name_ +
+                       "' belongs to an enclosing definition and is not "
+                       "visible here");
+    error(loc(), "undefined name '" + name_ + "'");
+  }
+  bind(ctx, bindings);
+  return bindings;
 }
 
-const Type *InvocationExpr::check([[maybe_unused]] CheckContext &ctx) {
-  // The callee must be a VarExpr (only named functions can be applied):
-  // error "only a named function can be applied" otherwise. Then
-  // checkCall(callee, args, loc, ctx), which:
-  //   1. finds the function: ctx.lookup(name); nothing visible is
-  //      "undefined name" (or the hidden-variable message if lookup
-  //      reported one), command bindings is "is a command; commands cannot be
-  //      used in expressions", variable bindings is "is a variable, not a
-  //      function";
-  //   2. gets this call's function type: BuiltinChecks::callType for a
-  //      built-in, else ctx.types().instantiate(scheme);
-  //   3. checks the count: arity must equal the number of arguments
-  //      ("'f' expects 2 arguments, found 1");
-  //   4. checks each argument with checkValue and expects it to match its
-  //      parameter ("argument 2 of 'f'");
-  //   5. for a built-in, BuiltinChecks::checkArgs (after the count, so a
-  //      missing argument is reported as a count);
-  //   6. returns the function type's result.
-  notYet("InvocationExpr::check");
+const Type *VarExpr::check(CheckContext &ctx) {
+  // A name used as a value. Parents that use a name some other way (an
+  // assignment target, a command head) handle it themselves instead.
+  Bindings *bindings = resolve(ctx);
+  switch (*bindings->get<NameKind>()) {
+  case NameKind::VARIABLE:
+    // A variable's type is shared by every use, never instantiated.
+    return bindings->get<Scheme>()->type();
+  case NameKind::FUNCTION:
+    // A bare function name is a call with no arguments.
+    return checkFunctionCall(ctx, name_, bindings, {}, loc());
+  case NameKind::COMMAND:
+    error(loc(), "'" + name_ +
+                     "' is a command; commands cannot be used in expressions");
+  }
+  throw logic_error("VarExpr bound to an unknown kind of name");
 }
 
-const Type *ListExpr::check([[maybe_unused]] CheckContext &ctx) {
-  // One fresh variable for the element type; each element is checked
-  // with checkValue and expected to have it ("list element"). Result
-  // List(element). An empty list keeps the element type open.
-  notYet("ListExpr::check");
+const Type *OpExpr::check(CheckContext &ctx) {
+  // The operator decides the type every operand must have and the type of
+  // the result; then each operand is checked against it in order.
+  TypeStore &types = ctx.types();
+  const Type *operand = nullptr;
+  const Type *result = nullptr;
+  switch (op_) {
+  case NEG:
+  case MULT:
+  case DIV:
+  case MOD:
+  case PLUS:
+  case MINUS:
+    operand = result = types.intType();
+    break;
+  case NOT:
+  case AND:
+  case OR:
+    operand = result = types.boolType();
+    break;
+  case CONCAT:
+    // Both operands one container type: strings with strings, lists with
+    // lists of the same element. The result is that type.
+    operand = result = types.cont(types.freshVar(), types.freshVar(),
+                                  types.freshVar(), types.freshVar());
+    break;
+  case EQ:
+  case NE:
+  case LT:
+  case LE:
+  case GT:
+  case GE:
+    // Any type, as long as it is the same on both sides.
+    operand = types.freshVar();
+    result = types.boolType();
+    break;
+  }
+  if (!operand)
+    throw logic_error("OpExpr with an unknown operator");
+
+  for (size_t i = 0; i < args_.size(); ++i) {
+    const char *side = args_.size() == 1 ? "" : i == 0 ? "left " : "right ";
+    string item = side + string("operand of ") + opText(op_);
+    const Type *type = checkNotVoid(ctx, args_[i].get(), item);
+    requireType(ctx, type, operand, args_[i]->loc(), item);
+  }
+  return result;
 }
 
-const Type *TupleExpr::check([[maybe_unused]] CheckContext &ctx) {
-  // A pair: checkValue each of the two components ("pair component") and
-  // return their tuple type.
-  notYet("TupleExpr::check");
+const Type *InvocationExpr::check(CheckContext &ctx) {
+  // Only a named function can be applied.
+  auto *callee = dynamic_cast<VarExpr *>(callee_.get());
+  if (!callee)
+    error(callee_->loc(), "only a named function can be applied");
+  const string &name = callee->name();
+  Bindings *bindings = callee->resolve(ctx);
+  switch (*bindings->get<NameKind>()) {
+  case NameKind::FUNCTION:
+    return checkFunctionCall(ctx, name, bindings, args_, loc());
+  case NameKind::VARIABLE:
+    error(callee->loc(), "'" + name + "' is a variable, not a function");
+  case NameKind::COMMAND:
+    error(callee->loc(),
+          "'" + name +
+              "' is a command; commands cannot be used in expressions");
+  }
+  throw logic_error("InvocationExpr callee bound to an unknown kind of name");
 }
 
-const Type *DictExpr::check([[maybe_unused]] CheckContext &ctx) {
-  // Fresh variables for the key and value types; every key is expected to
-  // have the first ("dictionary key") and every value the second
-  // ("dictionary value"). Result Dict(key, value). {:} keeps both open.
-  notYet("DictExpr::check");
+const Type *ListExpr::check(CheckContext &ctx) {
+  // Every element has one type. An empty list leaves it open: [] is
+  // List('a) until something decides 'a.
+  TypeStore &types = ctx.types();
+  const Type *elemType = types.freshVar();
+  for (auto &elem : elems_) {
+    const Type *type = checkNotVoid(ctx, elem.get(), "list element");
+    requireType(ctx, type, elemType, elem->loc(), "list element");
+  }
+  return types.listOf(elemType);
 }
 
-const Type *ShellWordExpr::check([[maybe_unused]] CheckContext &ctx) {
+const Type *TupleExpr::check(CheckContext &ctx) {
+  // A pair; its two components are unrelated.
+  assert(elems_.size() == 2 && "expected 2 elements in tuple");
+  const Type *first = checkNotVoid(ctx, elems_[0].get(), "pair component");
+  const Type *second = checkNotVoid(ctx, elems_[1].get(), "pair component");
+  return ctx.types().tupleOf(first, second);
+}
+
+const Type *DictExpr::check(CheckContext &ctx) {
+  // Every key has one type, and every value another. {:} leaves both open.
+  // Duplicate keys are not a type error; keys need not be literals.
+  TypeStore &types = ctx.types();
+  const Type *keyType = types.freshVar();
+  const Type *valueType = types.freshVar();
+  for (auto &[key, value] : entries_) {
+    const Type *type = checkNotVoid(ctx, key.get(), "dictionary key");
+    requireType(ctx, type, keyType, key->loc(), "dictionary key");
+    type = checkNotVoid(ctx, value.get(), "dictionary value");
+    requireType(ctx, type, valueType, value->loc(), "dictionary value");
+  }
+  return types.dictOf(keyType, valueType);
+}
+
+const Type *ShellWordExpr::check(CheckContext &ctx) {
   // A shell word is literal text: String.
-  notYet("ShellWordExpr::check");
+  return ctx.types().stringType();
 }
 
-const Type *CaptureExpr::check([[maybe_unused]] CheckContext &ctx) {
-  // $(cmd): check the command; the captured output is a String.
-  notYet("CaptureExpr::check");
+const Type *CaptureExpr::check(CheckContext &ctx) {
+  // $(cmd): the captured output is a String.
+  cmd_->check(ctx);
+  return ctx.types().stringType();
 }
 
-const Type *CmdCondExpr::check([[maybe_unused]] CheckContext &ctx) {
-  // A command used as a condition: check the command; its success is the
-  // truth value, so bool.
-  notYet("CmdCondExpr::check");
+const Type *CmdCondExpr::check(CheckContext &ctx) {
+  // A command used as a condition: its success is the truth value.
+  cmd_->check(ctx);
+  return ctx.types().boolType();
 }
 
 // ---------------------------------------------------------------------------
@@ -186,24 +307,35 @@ void CompoundStmt::check(CheckContext &ctx) {
     stmt->check(ctx);
 }
 
-void AssignStmt::check([[maybe_unused]] CheckContext &ctx) {
-  // 1. The value first, with checkValue ("the right-hand side"), so
-  //    `x = x + 1` needs an x that already exists.
-  // 2. rejectReserved(target name).
-  // 3. ctx.lookup(name):
-  //    - nothing visible (including a hidden variable of an enclosing
-  //      definition): ctx.declare(name) in the current scope; attach variable,
-  //      source-location, and type attributes;
-  //    - function bindings or command bindings: error "cannot assign to
-  //    function/command";
-  //    - read-only variable bindings (argv): error "variable '<name>' is
-  //    read-only";
-  //    - variable bindings: expect the value's type to match the variable's
-  //    ("the
-  //      value assigned to '<name>'").
+void AssignStmt::check(CheckContext &ctx) {
+  // The value first, so `x = x + 1` needs an x that already exists.
+  const Type *type = checkNotVoid(ctx, value_.get(), "the right-hand side");
 
-  value_->check(ctx);
-  notYet("AssignStmt::check");
+  const string &name = target_->name();
+  Bindings *bindings = lookup(ctx, name);
+  if (!bindings) {
+    // Nothing visible, including a hidden variable of an enclosing
+    // definition: this assignment declares a new variable here, with the
+    // value's type.
+    bindings = declare(ctx, name, NameKind::VARIABLE, Scheme::monomorphic(type),
+                       target_.get());
+    assert(bindings && "lookup missed a name in the current scope");
+  } else {
+    switch (*bindings->get<NameKind>()) {
+    case NameKind::FUNCTION:
+      error(target_->loc(), "cannot assign to function '" + name + "'");
+    case NameKind::COMMAND:
+      error(target_->loc(), "cannot assign to command '" + name + "'");
+    case NameKind::VARIABLE:
+      if (bindings->get<ReadOnly>())
+        error(target_->loc(), "variable '" + name + "' is read-only");
+      // An existing variable keeps its type: the value must match it.
+      requireType(ctx, type, bindings->get<Scheme>()->type(), value_->loc(),
+                  "the value assigned to '" + name + "'");
+      break;
+    }
+  }
+  target_->bind(ctx, bindings);
 }
 
 void ExprStmt::check([[maybe_unused]] CheckContext &ctx) {
@@ -268,15 +400,17 @@ void FunDefStmt::check([[maybe_unused]] CheckContext &ctx) {
   //    a. fresh variables for each parameter and for the result, and
   //       their function type, all at the raised level;
   //    b. declare the name in the enclosing scope with that type,
-  //       monomorphic, so the body can call itself and recursive calls
-  //       share one type. rejectReserved first. If the current scope
-  //       already has the name (scopes().lookupLocal): a function gets a new
-  //       Bindings collection with the new scheme and location (earlier
-  //       uses keep the old collection); any other kind is
+  //       monomorphic, with this as its ProgramElem* attribute, so the body can
+  //       call itself and recursive calls share one type. rejectReserved first.
+  //       If the current scope already has the name (scopes().lookupLocal): a
+  //       function gets a new Bindings collection with the new scheme and
+  //       location (earlier uses keep the old collection); any other kind is
   //       "already defined as a <kind> in this scope";
   //    c. a DEFINITION scope Guard with the function bindings as owner;
-  //       declare each parameter with variable attributes (rejectReserved;
-  //       declare returning nullptr means "duplicate parameter");
+  //       declare each parameter with variable attributes and its Param
+  //       node as ProgramElem*; attach the bindings to that Param
+  //       (rejectReserved; declare returning nullptr means "duplicate
+  //       parameter");
   //    d. check the body with alwaysReturns reset; if it does not always
   //       return, "not every path through function '<name>' ends with a
   //       return".
@@ -290,7 +424,7 @@ void CmdDefStmt::check([[maybe_unused]] CheckContext &ctx) {
   // Like FunDefStmt, with these differences:
   //   - every parameter is a String and the result int (an exit code), so
   //     the type is String * ... -> int and never generalized; attach
-  //     command attributes to the declaration.
+  //     command attributes and this as ProgramElem* to the declaration.
   //   - a parameter named argv is an error ("'argv' is reserved in
   //     commands");
   //   - after the parameters, declare argv with read-only variable
@@ -317,7 +451,7 @@ void PrimitiveCmd::check([[maybe_unused]] CheckContext &ctx) {
   //     variable, it is literal text and fine;
   //   - bare integer literal: literal text, fine (`head -n 5`);
   //   - anything else, and any parenthesized argument: an expression,
-  //     checkValue, expected to be a String.
+  //     checkNotVoid, expected to be a String.
   notYet("PrimitiveCmd::check");
 }
 

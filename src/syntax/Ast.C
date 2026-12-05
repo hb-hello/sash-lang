@@ -7,7 +7,7 @@ static void pad(ostream &out, int indent) {
     out << ' ';
 }
 
-static const char *opText(OpExpr::OpCode op) {
+const char *opText(OpExpr::OpCode op) {
   switch (op) {
   case OpExpr::NEG:
     return "-";
