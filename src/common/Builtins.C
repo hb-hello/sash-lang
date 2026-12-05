@@ -26,7 +26,7 @@ CheckResult checkGet(TypeStore &types, const std::vector<ExprNode *> &args,
                      const Type *callType) {
   assert(args.size() == 2);
   auto *position = dynamic_cast<ValueExpr *>(args[1]);
-  if (!position || position->value().type() != Value::INT_VALUE ||
+  if (!position || position->value().type() != Literal::INT_VALUE ||
       (position->value().integer() != 0 && position->value().integer() != 1))
     return {false, "the position must be the literal 0 or 1"};
   const Type *pair = resolve(callType->param(0));
