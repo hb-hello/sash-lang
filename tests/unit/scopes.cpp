@@ -76,6 +76,25 @@ int main() {
     transaction.commit();
   }
   assert(scopes.lookup(y) == committed);
+  {
+    UndoLog::Transaction transaction(log);
+    assert(scopes.replace(x, inner));
+    assert(scopes.replace(x, committed));
+    assert(scopes.lookup(x) == committed);
+    {
+      ScopeStack::Guard block(scopes, ScopeKind::BLOCK);
+      assert(!scopes.replace(x, outer)); // never replaces an outer entry
+      assert(scopes.insert(x, outer));
+      assert(scopes.replace(x, inner)); // scope exits before rollback
+    }
+  }
+  assert(scopes.lookup(x) == outer);
+  {
+    UndoLog::Transaction transaction(log);
+    assert(scopes.replace(x, inner));
+    transaction.commit();
+  }
+  assert(scopes.lookup(x) == inner);
   scopes.exit();
   assert(scopes.depth() == 0 && scopes.lookup(y) == nullptr);
   assert(committed->insert(Number{3}));
@@ -86,6 +105,7 @@ int main() {
     assert(table.insert(x, outer));
     UndoLog::Transaction transaction(log);
     assert(!table.insert(x, inner));
+    assert(table.replace(x, inner));
     assert(table.insert(y, inner));
     SymTab moved(std::move(table));
     transaction.rollback();

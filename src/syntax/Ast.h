@@ -73,11 +73,15 @@ private:
   bool parenthesized_ = false;
 };
 
+// Synthesized result for the missing-return check. Loops conservatively
+// fall through; this is not a complete model of break/continue or divergence.
+enum class Flow { FallsThrough, Returns };
+
 class StmtNode : public AstNode {
 public:
   explicit StmtNode(const SrcLoc &loc) : AstNode(loc) {}
   // A statement is checked for validity and evaluated for its effects.
-  virtual void check(CheckContext &) {
+  virtual Flow check(CheckContext &) {
     throw logic_error("checking is not implemented");
   }
   virtual void eval(EvalContext &) const {
@@ -320,7 +324,7 @@ public:
   }
 
   void add(StmtNode *stmt) { stmts_.emplace_back(stmt); }
-  void check(CheckContext &) override;
+  Flow check(CheckContext &) override;
   void print(ostream &out, int indent = 0) const override;
 };
 
@@ -337,7 +341,7 @@ public:
   VarExpr *target() { return target_.get(); }
   const ExprNode *value() const { return value_.get(); }
   ExprNode *value() { return value_.get(); }
-  void check(CheckContext &) override;
+  Flow check(CheckContext &) override;
   void print(ostream &out, int indent = 0) const override;
 };
 
@@ -350,7 +354,7 @@ public:
 
   const ExprNode *expr() const { return expr_.get(); }
   ExprNode *expr() { return expr_.get(); }
-  void check(CheckContext &) override;
+  Flow check(CheckContext &) override;
   void print(ostream &out, int indent = 0) const override;
 };
 
@@ -363,7 +367,7 @@ public:
 
   const ExprNode *expr() const { return expr_.get(); }
   ExprNode *expr() { return expr_.get(); }
-  void check(CheckContext &) override;
+  Flow check(CheckContext &) override;
   void print(ostream &out, int indent = 0) const override;
 };
 
@@ -377,7 +381,7 @@ public:
 
   const CmdNode *cmd() const { return cmd_.get(); }
   CmdNode *cmd() { return cmd_.get(); }
-  void check(CheckContext &) override;
+  Flow check(CheckContext &) override;
   void print(ostream &out, int indent = 0) const override;
 };
 
@@ -399,7 +403,7 @@ public:
   CompoundStmt *thenStmt() { return then_.get(); }
   const StmtNode *elseStmt() const { return else_.get(); }
   StmtNode *elseStmt() { return else_.get(); }
-  void check(CheckContext &) override;
+  Flow check(CheckContext &) override;
   void print(ostream &out, int indent = 0) const override;
 };
 
@@ -416,25 +420,25 @@ public:
   ExprNode *cond() { return cond_.get(); }
   const CompoundStmt *body() const { return body_.get(); }
   CompoundStmt *body() { return body_.get(); }
-  void check(CheckContext &) override;
+  Flow check(CheckContext &) override;
   void print(ostream &out, int indent = 0) const override;
 };
 
 class BreakStmt : public StmtNode {
 public:
   explicit BreakStmt(const SrcLoc &loc) : StmtNode(loc) {}
-  void check(CheckContext &) override;
+  Flow check(CheckContext &) override;
   void print(ostream &out, int indent = 0) const override;
 };
 
 class ContinueStmt : public StmtNode {
 public:
   explicit ContinueStmt(const SrcLoc &loc) : StmtNode(loc) {}
-  void check(CheckContext &) override;
+  Flow check(CheckContext &) override;
   void print(ostream &out, int indent = 0) const override;
 };
 
-class DefStmt : public StmtNode {
+class DefStmt : public StmtNode, public Bound {
 private:
   string name_;
   vector<unique_ptr<Param>> params_;
@@ -463,16 +467,32 @@ public:
   FunDefStmt(string name, vector<Param *> *params, CompoundStmt *body,
              const SrcLoc &loc)
       : DefStmt(move(name), params, body, loc) {}
-  void check(CheckContext &) override;
+  Flow check(CheckContext &) override;
   void print(ostream &out, int indent = 0) const override;
 };
 
 class CmdDefStmt : public DefStmt {
+private:
+  // Fallback when argv is not a named parameter; excluded from arity.
+  Param argv_;
+
 public:
   CmdDefStmt(string name, vector<Param *> *params, CompoundStmt *body,
              const SrcLoc &loc)
-      : DefStmt(move(name), params, body, loc) {}
-  void check(CheckContext &) override;
+      : DefStmt(move(name), params, body, loc), argv_("argv", loc) {}
+  const Param *argv() const {
+    for (unsigned i = 0; i < arity(); ++i)
+      if (param(i)->name() == "argv")
+        return param(i);
+    return &argv_;
+  }
+  Param *argv() {
+    for (unsigned i = 0; i < arity(); ++i)
+      if (param(i)->name() == "argv")
+        return param(i);
+    return &argv_;
+  }
+  Flow check(CheckContext &) override;
   void print(ostream &out, int indent = 0) const override;
 };
 

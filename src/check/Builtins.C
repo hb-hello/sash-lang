@@ -66,7 +66,7 @@ BuiltinChecks::callType([[maybe_unused]] const Scheme &scheme,
 void declareBuiltins([[maybe_unused]] CheckContext &ctx) {
   // For each built-in: build its type from ctx.types() with fresh
   // variables for every part left open, then declare it in the current
-  // scope (BUILTINS) with ctx.declare(name). Attach the generalized scheme,
+  // GLOBAL scope. Attach ReadOnly, the generalized scheme,
   // source location, and checking rules as attributes. Use BuiltinChecks
   // unless a specialized rule is noted. Below, cont(K,V,D,S) has a fresh
   // variable for every letter, and 0 is ctx.types().zero().

@@ -19,7 +19,8 @@
  *                 Always stored under this base pointer type: a first
  *                 assignment target, Param, FunDefStmt, or CmdDefStmt.
  *                 Borrowed; the AST must outlive uses of the pointer.
- *   ReadOnly  variables that cannot be assigned (argv).
+ *   ReadOnly  names that cannot be assigned, redefined, or shadowed
+ *             (built-in functions, argv).
  */
 
 enum class NameKind { VARIABLE, FUNCTION, COMMAND };

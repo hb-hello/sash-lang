@@ -11,8 +11,8 @@
 CheckContext::CheckContext() {
   // All stores are already constructed when this body runs. GLOBAL stays
   // open for the life of the context; every program is checked in it.
-  // TODO: built-ins (a BUILTINS scope below GLOBAL, or another way).
   scopes_.enter(ScopeKind::GLOBAL);
+  // TODO: declare built-in functions here with ReadOnly attributes.
 }
 
 CheckContext &checkContext() {

@@ -13,10 +13,6 @@
 
 namespace {
 
-[[noreturn]] void notYet(const char *what) {
-  throw logic_error(string(what) + " is not implemented yet");
-}
-
 // Reports a check error at loc. Checking stops at the first one: the throw
 // unwinds every Guard, checkProgram's transaction rolls the input back, and
 // the driver prints what(). Same "line:column: message" form as yyerror.
@@ -48,24 +44,114 @@ void requireType(CheckContext &ctx, const Type *actual, const Type *expected,
   error(loc, item + " has type " + actualText + ", expected " + expectedText);
 }
 
+// A condition must be bool. Command conditions already produce bool through
+// CmdCondExpr; an unresolved type variable is constrained by unification.
+void checkCondition(CheckContext &ctx, ExprNode *condition) {
+  const Type *type = condition->check(ctx);
+  requireType(ctx, type, ctx.types().boolType(), condition->loc(), "condition");
+}
+
+// Check in a fresh lexical scope and synthesize the body's flow result.
+// Accept StmtNode because an else branch can itself be an IfStmt (elif).
+// The guard restores the enclosing scope even when checking throws.
+Flow checkBlock(CheckContext &ctx, StmtNode *body, ScopeKind kind) {
+  ScopeStack::Guard scope(ctx.scopes(), kind);
+  return body->check(ctx);
+}
+
 // Declares name in the current scope as a kind with type scheme, declared
 // by node, and returns its new Bindings; nullptr if the current scope
 // already declares name (enclosing scopes do not count: an inner
-// declaration hides an outer one).
+// declaration hides an outer one). replace permits replacing a local
+// declaration after the caller has checked that redefinition is legal.
 // journaled: a failed input removes the declaration.
 Bindings *declare(CheckContext &ctx, const string &name, NameKind kind,
-                  const Scheme &scheme, ProgramElem *node) {
+                  const Scheme &scheme, ProgramElem *node,
+                  bool replace = false) {
   assert(node);
   const Symbol *symbol = ctx.symbols().insert(name);
-  if (ctx.scopes().lookupLocal(symbol))
+  bool exists = ctx.scopes().lookupLocal(symbol) != nullptr;
+  if (exists && !replace)
     return nullptr;
   Bindings *bindings = ctx.bindings().make();
   bindings->insert(kind);
   bindings->insert(scheme);
   bindings->insert(node->loc());
   bindings->insert<ProgramElem *>(node);
-  ctx.scopes().insert(symbol, bindings);
+  if (exists)
+    ctx.scopes().replace(symbol, bindings);
+  else
+    ctx.scopes().insert(symbol, bindings);
   return bindings;
+}
+
+// Read-only declarations cannot be assigned, redefined, or shadowed.
+// This is independent of declaration kind, including built-in functions.
+void checkNotReadOnly(const CheckContext &ctx, const string &name,
+                      const SrcLoc &loc) {
+  const Symbol *symbol = ctx.symbols().find(name);
+  if (!symbol)
+    return;
+  if (Bindings *bindings = ctx.scopes().lookup(symbol))
+    if (bindings->get<ReadOnly>())
+      error(loc, "'" + name + "' is read-only");
+}
+
+// Definition names may replace a function with a function or a command
+// with a command. ReadOnly also prevents shadowing an enclosing name.
+void checkNameConflict(const CheckContext &ctx, const string &name,
+                       NameKind kind, const SrcLoc &loc) {
+  checkNotReadOnly(ctx, name, loc);
+  const Symbol *symbol = ctx.symbols().find(name);
+  if (!symbol)
+    return;
+  if (Bindings *local = ctx.scopes().lookupLocal(symbol)) {
+    NameKind previous = *local->get<NameKind>();
+    if (previous != kind || kind == NameKind::VARIABLE) {
+      const char *label = previous == NameKind::VARIABLE   ? "variable"
+                          : previous == NameKind::FUNCTION ? "function"
+                                                           : "command";
+      error(loc, "'" + name + "' is already defined as a " + label +
+                     " in this scope");
+    }
+  }
+}
+
+// Functions and commands may be defined globally or directly in a body.
+void checkDefAllowed(const ScopeStack &scopes, NameKind kind,
+                     const SrcLoc &loc) {
+  assert(kind == NameKind::FUNCTION || kind == NameKind::COMMAND);
+  ScopeKind scope = scopes.kind();
+  if (scope != ScopeKind::GLOBAL && scope != ScopeKind::DEFINITION) {
+    const char *label = kind == NameKind::FUNCTION ? "function" : "command";
+    error(loc, string(label) + " definitions are only allowed at top level or "
+                               "directly inside a definition");
+  }
+}
+
+// Search the current scope and its ancestors within this definition.
+// Test for a match before stopping at DEFINITION, so it can itself be
+// found for return checks, but an enclosing definition's loop cannot.
+bool inScopeKind(const ScopeStack &scopes, ScopeKind kind) {
+  for (size_t i = scopes.depth(); i-- > 0;) {
+    ScopeKind current = scopes.kind(i);
+    if (current == kind)
+      return true;
+    if (current == ScopeKind::DEFINITION)
+      return false;
+  }
+  return false;
+}
+
+// Blocks and loops inherit their definition's owner. No owner at top level.
+const Type *returnType(const ScopeStack &scopes) {
+  if (!inScopeKind(scopes, ScopeKind::DEFINITION))
+    return nullptr;
+  Bindings *owner = scopes.owner();
+  assert(owner);
+  const Type *type = resolve(owner->get<Scheme>()->type());
+  assert(type->isFun());
+  return type->result();
 }
 
 // The declaration name refers to from the current scope, or nullptr.
@@ -95,6 +181,32 @@ Bindings *lookup(const CheckContext &ctx, const string &name,
       leftDefinition = true;
   }
   return nullptr;
+}
+
+// Shell arguments use bare names as variable values or literal text, and
+// bare integers as text. Parentheses always request expression checking.
+// Redirection targets disable the bare-integer exception.
+void checkCmdArg(CheckContext &ctx, ExprNode *arg,
+                 const string &what = "command argument",
+                 bool allowIntegerText = true) {
+  if (!arg->parenthesized()) {
+    if (auto *name = dynamic_cast<VarExpr *>(arg)) {
+      Bindings *bindings = lookup(ctx, name->name());
+      if (!bindings || *bindings->get<NameKind>() != NameKind::VARIABLE) {
+        name->bind(ctx, nullptr); // literal text, not a declaration use
+        return;
+      }
+      name->bind(ctx, bindings);
+      requireType(ctx, bindings->get<Scheme>()->type(), ctx.types().stringType(),
+                  arg->loc(), what + " '" + name->name() + "'");
+      return;
+    }
+    if (auto *literal = dynamic_cast<ValueExpr *>(arg))
+      if (allowIntegerText && literal->value().type() == Value::INT_VALUE)
+        return;
+  }
+  const Type *type = checkNotVoid(ctx, arg, what);
+  requireType(ctx, type, ctx.types().stringType(), arg->loc(), what);
 }
 
 // Checks a call of the function declared by bindings, named name, with
@@ -300,18 +412,25 @@ const Type *CmdCondExpr::check(CheckContext &ctx) {
 // ---------------------------------------------------------------------------
 // Statements
 
-void CompoundStmt::check(CheckContext &ctx) {
-  // Check each statement in order. Opens no scope: the enclosing node
-  // (checkProgram, a definition, an if or while) decides that.
-  for (auto &stmt : stmts_)
-    stmt->check(ctx);
+Flow CompoundStmt::check(CheckContext &ctx) {
+  // Check each statement in order.
+  Flow flow = Flow::FallsThrough;
+  for (auto &stmt : stmts_) {
+    // Still check unreachable statements, but they cannot change the flow
+    // established by the reachable prefix.
+    Flow next = stmt->check(ctx);
+    if (flow == Flow::FallsThrough)
+      flow = next;
+  }
+  return flow;
 }
 
-void AssignStmt::check(CheckContext &ctx) {
+Flow AssignStmt::check(CheckContext &ctx) {
   // The value first, so `x = x + 1` needs an x that already exists.
   const Type *type = checkNotVoid(ctx, value_.get(), "the right-hand side");
 
   const string &name = target_->name();
+  checkNotReadOnly(ctx, name, target_->loc());
   Bindings *bindings = lookup(ctx, name);
   if (!bindings) {
     // Nothing visible, including a hidden variable of an enclosing
@@ -327,8 +446,6 @@ void AssignStmt::check(CheckContext &ctx) {
     case NameKind::COMMAND:
       error(target_->loc(), "cannot assign to command '" + name + "'");
     case NameKind::VARIABLE:
-      if (bindings->get<ReadOnly>())
-        error(target_->loc(), "variable '" + name + "' is read-only");
       // An existing variable keeps its type: the value must match it.
       requireType(ctx, type, bindings->get<Scheme>()->type(), value_->loc(),
                   "the value assigned to '" + name + "'");
@@ -336,134 +453,192 @@ void AssignStmt::check(CheckContext &ctx) {
     }
   }
   target_->bind(ctx, bindings);
+  return Flow::FallsThrough;
 }
 
-void ExprStmt::check([[maybe_unused]] CheckContext &ctx) {
-  // (expr) as a statement: check the expression; its value, if any, is
-  // dropped, so a void result (push ...) is fine here.
+Flow ExprStmt::check(CheckContext &ctx) {
+  // (expr) as a statement: check the expression.
   expr_->check(ctx);
-  notYet("ExprStmt::check");
+  return Flow::FallsThrough;
 }
 
-void ReturnStmt::check([[maybe_unused]] CheckContext &ctx) {
-  // returnType(ctx): the result of the current definition's function type
-  // (the owner of the current scope), or nullptr at top level, where
-  // return is an error "return outside a function or command".
-  // - With a value: expect it to match the return type ("the return
-  //   value", or "a command's return value (its exit code)" in a cmd,
-  //   where the return type is int).
-  // - Bare, in a fun: the function returns nothing, so unify the return
-  //   type with void; failure is "return without a value in a function
-  //   that returns <type>".
-  // - Bare, in a cmd: allowed; it returns the last exit code.
-  // Then setAlwaysReturns(true).
-  notYet("ReturnStmt::check");
+Flow ReturnStmt::check(CheckContext &ctx) {
+  const Type *expected = returnType(ctx.scopes());
+  if (!expected)
+    error(loc(), "return outside a function or command");
+  const Type *actual = expr_
+                           ? checkNotVoid(ctx, expr_.get(), "the return value")
+                           : ctx.types().voidType();
+  // A bare return has type void, including in commands whose result is int.
+  requireType(ctx, actual, expected, loc(), "the return value");
+  return Flow::Returns;
 }
 
-void CmdStmt::check([[maybe_unused]] CheckContext &ctx) {
-  // A command as a statement: check the command.
-  notYet("CmdStmt::check");
+Flow CmdStmt::check(CheckContext &ctx) {
+  cmd_->check(ctx);
+  return Flow::FallsThrough;
 }
 
-void IfStmt::check([[maybe_unused]] CheckContext &ctx) {
-  // checkCondition. Then checkBlock(then, BLOCK) and, if there is an else
-  // part, checkBlock(else, BLOCK): separate scopes, so a variable first
-  // assigned in one branch is not visible in the other or after the if.
-  // An elif is an IfStmt as the else part and nests the same way.
-  // Always returns only if both branches do (no else: never).
-  notYet("IfStmt::check");
+Flow IfStmt::check(CheckContext &ctx) {
+  checkCondition(ctx, cond_.get());
+  // Check both branches in independent scopes, even if one always returns.
+  // An elif is another IfStmt and composes through the same flow result.
+  Flow thenFlow = checkBlock(ctx, then_.get(), ScopeKind::BLOCK);
+  Flow elseFlow = else_ ? checkBlock(ctx, else_.get(), ScopeKind::BLOCK)
+                        : Flow::FallsThrough;
+  return thenFlow == Flow::Returns && elseFlow == Flow::Returns
+             ? Flow::Returns
+             : Flow::FallsThrough;
 }
 
-void WhileStmt::check([[maybe_unused]] CheckContext &ctx) {
-  // checkCondition, then checkBlock(body, LOOP): the LOOP scope is what
-  // makes break and continue legal inside. The body may run zero times,
-  // so a while never counts as always returning.
-  notYet("WhileStmt::check");
+Flow WhileStmt::check(CheckContext &ctx) {
+  checkCondition(ctx, cond_.get());
+  checkBlock(ctx, body_.get(), ScopeKind::LOOP);
+  // Conservatively allow zero iterations, regardless of the body's flow.
+  return Flow::FallsThrough;
 }
 
-void BreakStmt::check([[maybe_unused]] CheckContext &ctx) {
-  // inLoop(ctx): walking outward from the current scope, a LOOP scope
-  // comes before any DEFINITION scope (a loop around a fun's definition
-  // does not count inside its body). Otherwise "break outside a loop".
-  notYet("BreakStmt::check");
+Flow BreakStmt::check(CheckContext &ctx) {
+  if (!inScopeKind(ctx.scopes(), ScopeKind::LOOP))
+    error(loc(), "break outside a loop");
+  return Flow::FallsThrough;
 }
 
-void ContinueStmt::check([[maybe_unused]] CheckContext &ctx) {
-  // As BreakStmt: "continue outside a loop" unless inLoop(ctx).
-  notYet("ContinueStmt::check");
+Flow ContinueStmt::check(CheckContext &ctx) {
+  if (!inScopeKind(ctx.scopes(), ScopeKind::LOOP))
+    error(loc(), "continue outside a loop");
+  return Flow::FallsThrough;
 }
 
-void FunDefStmt::check([[maybe_unused]] CheckContext &ctx) {
-  // 1. Placement: only in GLOBAL or directly in a DEFINITION scope
-  //    (ctx.scopes().kind()), not inside an if or while block.
-  // 2. In a block of its own, with a LevelGuard:
-  //    a. fresh variables for each parameter and for the result, and
-  //       their function type, all at the raised level;
-  //    b. declare the name in the enclosing scope with that type,
-  //       monomorphic, with this as its ProgramElem* attribute, so the body can
-  //       call itself and recursive calls share one type. rejectReserved first.
-  //       If the current scope already has the name (scopes().lookupLocal): a
-  //       function gets a new Bindings collection with the new scheme and
-  //       location (earlier uses keep the old collection); any other kind is
-  //       "already defined as a <kind> in this scope";
-  //    c. a DEFINITION scope Guard with the function bindings as owner;
-  //       declare each parameter with variable attributes and its Param
-  //       node as ProgramElem*; attach the bindings to that Param
-  //       (rejectReserved; declare returning nullptr means "duplicate
-  //       parameter");
-  //    d. check the body with alwaysReturns reset; if it does not always
-  //       return, "not every path through function '<name>' ends with a
-  //       return".
-  // 3. After the block (the level back to the enclosing one): the
-  //    scheme attribute is updated through the journal to generalize(type).
-  // setAlwaysReturns(false): defining a function returns nothing.
-  notYet("FunDefStmt::check");
+Flow FunDefStmt::check(CheckContext &ctx) {
+  // 1. Validate placement and the name before publishing a declaration.
+  ScopeStack &scopes = ctx.scopes();
+  TypeStore &types = ctx.types();
+  checkDefAllowed(scopes, NameKind::FUNCTION, loc());
+  checkNameConflict(ctx, name(), NameKind::FUNCTION, loc());
+
+  Bindings *function;
+  const Type *type;
+  {
+    // 2. Create the provisional type at the definition's inference level.
+    TypeStore::LevelGuard level(types);
+    vector<const Type *> parameters;
+    for (unsigned i = 0; i < arity(); ++i)
+      parameters.push_back(types.freshVar());
+    type = types.funOf(parameters, types.freshVar());
+
+    // 3. Publish before checking the body, so recursion shares this type.
+    // Redefinitions get fresh bindings; earlier uses retain the old ones.
+    function = declare(ctx, name(), NameKind::FUNCTION,
+                       Scheme::monomorphic(type), this, true);
+    bind(ctx, function);
+
+    // 4. Open the body scope and declare its parameters.
+    ScopeStack::Guard scope(scopes, ScopeKind::DEFINITION, function);
+    for (unsigned i = 0; i < arity(); ++i) {
+      Param *parameter = param(i);
+      checkNotReadOnly(ctx, parameter->name(), parameter->loc());
+      Bindings *bindings =
+          declare(ctx, parameter->name(), NameKind::VARIABLE,
+                  Scheme::monomorphic(parameters[i]), parameter);
+      if (!bindings)
+        error(parameter->loc(),
+              "duplicate parameter '" + parameter->name() + "'");
+      parameter->bind(ctx, bindings);
+    }
+
+    // 5. Check the body and require a return on every path.
+    if (body()->check(ctx) == Flow::FallsThrough)
+      error(loc(), "not every path through function '" + name() +
+                       "' ends with a return");
+  }
+
+  // 6. Generalize at the enclosing level, after both guards have exited.
+  ctx.undoLog().assign(*function->get<Scheme>(), types.generalize(type));
+  return Flow::FallsThrough;
 }
 
-void CmdDefStmt::check([[maybe_unused]] CheckContext &ctx) {
-  // Like FunDefStmt, with these differences:
-  //   - every parameter is a String and the result int (an exit code), so
-  //     the type is String * ... -> int and never generalized; attach
-  //     command attributes and this as ProgramElem* to the declaration.
-  //   - a parameter named argv is an error ("'argv' is reserved in
-  //     commands");
-  //   - after the parameters, declare argv with read-only variable
-  //     attributes and type List(String), holding every argument;
-  //   - return is optional, so there is no missing-return check.
-  notYet("CmdDefStmt::check");
+Flow CmdDefStmt::check(CheckContext &ctx) {
+  // 1. Validate placement and the name, just as for a function.
+  ScopeStack &scopes = ctx.scopes();
+  TypeStore &types = ctx.types();
+  checkDefAllowed(scopes, NameKind::COMMAND, loc());
+  checkNameConflict(ctx, name(), NameKind::COMMAND, loc());
+
+  // 2. Declare the fixed String * ... -> int type. No generalization.
+  TypeStore::LevelGuard level(types);
+  const Type *stringType = types.stringType();
+  const Type *type =
+      types.funOf(vector<const Type *>(arity(), stringType), types.intType());
+  Bindings *command = declare(ctx, name(), NameKind::COMMAND,
+                              Scheme::monomorphic(type), this, true);
+  bind(ctx, command);
+
+  // 3. Open the body scope and bind the named String parameters.
+  ScopeStack::Guard scope(scopes, ScopeKind::DEFINITION, command);
+  for (unsigned i = 0; i < arity(); ++i) {
+    Param *parameter = param(i);
+    // A named argv deliberately overrides the implicit command argument
+    // list, including one inherited from an enclosing command.
+    if (parameter->name() != "argv")
+      checkNotReadOnly(ctx, parameter->name(), parameter->loc());
+    Bindings *bindings = declare(ctx, parameter->name(), NameKind::VARIABLE,
+                                 Scheme::monomorphic(stringType), parameter);
+    if (!bindings)
+      error(parameter->loc(),
+            "duplicate parameter '" + parameter->name() + "'");
+    parameter->bind(ctx, bindings);
+  }
+
+  // 4. Supply the argument list only if argv is not a named parameter.
+  // A named argv stays an ordinary String parameter with its own value.
+  if (!scopes.lookupLocal(ctx.symbols().insert("argv"))) {
+    Bindings *arguments =
+        declare(ctx, "argv", NameKind::VARIABLE,
+                Scheme::monomorphic(types.listOf(stringType)), argv());
+    assert(arguments);
+    arguments->insert(ReadOnly{});
+    argv()->bind(ctx, arguments);
+  }
+
+  // 5. Check the body. Reaching its end is allowed for commands.
+  body()->check(ctx);
+  return Flow::FallsThrough;
 }
 
 // ---------------------------------------------------------------------------
 // Commands
 
-void PrimitiveCmd::check([[maybe_unused]] CheckContext &ctx) {
-  // The head:
-  //   - a VarExpr whose resolved bindings have command attributes: a call
-  //     of that command; it needs at least one argument per named parameter
-  //     ("command 'c' expects at least 2 arguments, found 1"), and any
-  //     extra ones reach argv;
-  //   - any other VarExpr: an external command, even if it names a
-  //     function or variable; nothing to check;
-  //   - anything else (a word, a capture): checkCmdArg.
-  // Then checkCmdArg for every argument:
-  //   - bare (not parenthesized) VarExpr: the value of a visible variable,
-  //     which must be a String ("command argument '<name>'"); not a
-  //     variable, it is literal text and fine;
-  //   - bare integer literal: literal text, fine (`head -n 5`);
-  //   - anything else, and any parenthesized argument: an expression,
-  //     checkNotVoid, expected to be a String.
-  notYet("PrimitiveCmd::check");
+void PrimitiveCmd::check(CheckContext &ctx) {
+  if (auto *name = dynamic_cast<VarExpr *>(head_.get())) {
+    Bindings *bindings = lookup(ctx, name->name());
+    if (bindings && *bindings->get<NameKind>() == NameKind::COMMAND) {
+      name->bind(ctx, bindings);
+      const Type *type = resolve(bindings->get<Scheme>()->type());
+      assert(type->isFun());
+      if (args_.size() < type->arity())
+        error(name->loc(), "command '" + name->name() + "' expects at least " +
+                               to_string(type->arity()) +
+                               (type->arity() == 1 ? " argument" : " arguments") +
+                               ", found " + to_string(args_.size()));
+    } else {
+      // An external command name, even if a variable or function shares it.
+      name->bind(ctx, nullptr);
+    }
+  } else {
+    checkCmdArg(ctx, head_.get(), "command head");
+  }
+  for (auto &arg : args_)
+    checkCmdArg(ctx, arg.get());
 }
 
-void OpCmd::check([[maybe_unused]] CheckContext &ctx) {
-  // Pipe, &&, || and &: check each operand command.
-  notYet("OpCmd::check");
+void OpCmd::check(CheckContext &ctx) {
+  // Check every operand, including ones evaluation may short-circuit.
+  for (auto &arg : args_)
+    arg->check(ctx);
 }
 
-void FileRedirCmd::check([[maybe_unused]] CheckContext &ctx) {
-  // Check the command, then the file with checkCmdArg as a redirection
-  // target: the same rules as a command argument, except that a bare
-  // integer literal is not a file name and must be a String like any
-  // other expression ("redirection target").
-  notYet("FileRedirCmd::check");
+void FileRedirCmd::check(CheckContext &ctx) {
+  cmd_->check(ctx);
+  checkCmdArg(ctx, file_.get(), "redirection target", false);
 }

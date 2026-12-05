@@ -42,6 +42,23 @@ public:
     return entries_->emplace(symbol, bindings).second;
   }
 
+  // Replaces only an existing association. Earlier users keep their old
+  // bindings. Observe the table weakly: its scope may exit before rollback.
+  bool replace(const Symbol *symbol, Bindings *bindings) {
+    assert(symbol && bindings);
+    auto found = entries_->find(symbol);
+    if (found == entries_->end())
+      return false;
+    if (undo_.active()) {
+      undo_.record(std::weak_ptr{entries_},
+                   [symbol, old = found->second](auto &entries) noexcept {
+                     entries.find(symbol)->second = old;
+                   });
+    }
+    found->second = bindings;
+    return true;
+  }
+
 private:
   using Entries = std::unordered_map<const Symbol *, Bindings *>;
   UndoLog &undo_;
@@ -52,7 +69,7 @@ private:
 
 // Metadata used by the checker. ScopeStack stores it without interpreting
 // it; language-specific visibility and placement rules stay in CheckContext.
-enum class ScopeKind { BUILTINS, GLOBAL, DEFINITION, BLOCK, LOOP };
+enum class ScopeKind { GLOBAL, DEFINITION, BLOCK, LOOP };
 
 // Owns the active tables, outermost first. Bindings survive a table's exit
 // because BindingsStore owns them. The journal and borrowed stores must
@@ -79,6 +96,12 @@ public:
   bool insert(const Symbol *symbol, Bindings *bindings) {
     assert(!scopes_.empty() && symbol && bindings);
     return scopes_.back().table.insert(symbol, bindings);
+  }
+
+  // Replace in the current scope only; never changes an enclosing scope.
+  bool replace(const Symbol *symbol, Bindings *bindings) {
+    assert(!scopes_.empty() && symbol && bindings);
+    return scopes_.back().table.replace(symbol, bindings);
   }
 
   // Ordinary lexical lookup. Attribute lookup happens only after choosing

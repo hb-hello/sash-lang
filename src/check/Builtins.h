@@ -39,7 +39,7 @@ struct BuiltinChecks {
   virtual void checkArgs(const vector<ExprNode *> &, CheckContext &) const {}
 };
 
-// Declares every built-in in ctx's current scope, which must be BUILTINS,
+// Declares every built-in as a ReadOnly function in ctx's GLOBAL scope,
 // quantifying every type variable in each one's type. CheckContext's
 // constructor calls this; nothing else needs to.
 void declareBuiltins(CheckContext &ctx);
