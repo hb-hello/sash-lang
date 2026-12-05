@@ -1,7 +1,7 @@
 #include "Builtins.h"
 
 #include "Ast.h"
-#include "TypeContext.h"
+#include "CheckContext.h"
 
 #include <stdexcept>
 
@@ -23,7 +23,7 @@ namespace {
 // argument, so that argument must be somewhere the change can be kept.
 struct MutatingBuiltin : BuiltinChecks {
   void checkArgs([[maybe_unused]] const vector<ExprNode *> &args,
-                 [[maybe_unused]] TypeContext &ctx) const override {
+                 [[maybe_unused]] CheckContext &ctx) const override {
     // Called after the arguments were checked against callType, so
     // args[0] exists (the argument count was already right). It must be a
     // VarExpr that names a visible variable: ctx.lookup(its name) and query its variable attributes. Anything else (a literal, another call's result, a function
@@ -39,7 +39,7 @@ struct MutatingBuiltin : BuiltinChecks {
 struct GetBuiltin : BuiltinChecks {
   const Type *callType([[maybe_unused]] const Scheme &scheme,
                        [[maybe_unused]] const vector<ExprNode *> &args,
-                       [[maybe_unused]] TypeContext &ctx) const override {
+                       [[maybe_unused]] CheckContext &ctx) const override {
     // Make fresh variables A and B (ctx.types().freshVar()). With exactly
     // two arguments, args[1] must be a ValueExpr holding the integer 0 or
     // 1; anything else is an error "the position in 'get' must be the
@@ -56,14 +56,14 @@ struct GetBuiltin : BuiltinChecks {
 const Type *
 BuiltinChecks::callType([[maybe_unused]] const Scheme &scheme,
                       [[maybe_unused]] const vector<ExprNode *> &args,
-                      [[maybe_unused]] TypeContext &ctx) const {
+                      [[maybe_unused]] CheckContext &ctx) const {
   // ctx.types().instantiate(scheme): fresh copies of the quantified
   // variables, so each call of a polymorphic built-in gets its own. The
   // arguments are not looked at.
   notYet("BuiltinChecks::callType");
 }
 
-void declareBuiltins([[maybe_unused]] TypeContext &ctx) {
+void declareBuiltins([[maybe_unused]] CheckContext &ctx) {
   // For each built-in: build its type from ctx.types() with fresh
   // variables for every part left open, then declare it in the current
   // scope (BUILTINS) with ctx.declare(name). Attach the generalized scheme,

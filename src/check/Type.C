@@ -273,6 +273,13 @@ bool TypeStore::unify(const Type *a, const Type *b) {
   if (isUnbound(a)) {
     if (occurs(a, b))
       return false;
+    if (isUnbound(b)) {
+      // a will resolve to b, so b takes on a's constraints.
+      for (Type::Kind kind : a->forbiddenKinds)
+        undo_.insert(b->forbiddenKinds, kind);
+    } else if (a->forbiddenKinds.count(b->kind)) {
+      return false;
+    }
     lowerLevels(b, a->level);
     undo_.assign(a->binding, b);
     return true;
@@ -283,6 +290,15 @@ bool TypeStore::unify(const Type *a, const Type *b) {
   for (size_t i = 0; i < a->args.size(); ++i)
     if (!unify(a->args[i], b->args[i]))
       return false;
+  return true;
+}
+
+bool TypeStore::forbidKind(const Type *type, Type::Kind kind) {
+  assert(kind != Type::VAR);
+  type = resolve(type);
+  if (!isUnbound(type))
+    return type->kind != kind;
+  undo_.insert(type->forbiddenKinds, kind);
   return true;
 }
 
@@ -328,8 +344,13 @@ const Type *TypeStore::instantiate(const Scheme &scheme) {
     return scheme.type();
   vector<pair<const Type *, const Type *>> subst;
   subst.reserve(scheme.vars_.size());
-  for (const Type *var : scheme.vars_)
-    subst.emplace_back(var, freshVar());
+  for (const Type *var : scheme.vars_) {
+    // Each fresh copy keeps the constraints of the variable it replaces.
+    const Type *fresh = freshVar();
+    for (Type::Kind kind : var->forbiddenKinds)
+      forbidKind(fresh, kind);
+    subst.emplace_back(var, fresh);
+  }
   return copy(scheme.type(), subst);
 }
 

@@ -8,7 +8,7 @@
 using namespace std;
 
 class ExprNode;
-class TypeContext;
+class CheckContext;
 
 /*
  * Built-in checking rules, independent of names and attribute storage.
@@ -32,16 +32,16 @@ struct BuiltinChecks {
   // scheme.
   virtual const Type *callType(const Scheme &scheme,
                                const vector<ExprNode *> &args,
-                               TypeContext &ctx) const;
+                               CheckContext &ctx) const;
 
   // Checks beyond the types, after the arguments have been checked against
   // callType: by default none.
-  virtual void checkArgs(const vector<ExprNode *> &, TypeContext &) const {}
+  virtual void checkArgs(const vector<ExprNode *> &, CheckContext &) const {}
 };
 
 // Declares every built-in in ctx's current scope, which must be BUILTINS,
-// quantifying every type variable in each one's type. TypeContext's
+// quantifying every type variable in each one's type. CheckContext's
 // constructor calls this; nothing else needs to.
-void declareBuiltins(TypeContext &ctx);
+void declareBuiltins(CheckContext &ctx);
 
 #endif

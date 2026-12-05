@@ -51,7 +51,7 @@ private:
 };
 
 // Metadata used by the checker. ScopeStack stores it without interpreting
-// it; language-specific visibility and placement rules stay in TypeContext.
+// it; language-specific visibility and placement rules stay in CheckContext.
 enum class ScopeKind { BUILTINS, GLOBAL, DEFINITION, BLOCK, LOOP };
 
 // Owns the active tables, outermost first. Bindings survive a table's exit

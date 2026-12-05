@@ -128,4 +128,20 @@ int main() {
     transaction.commit();
   }
   assert(*target == 7);
+
+  // Set insertion: rollback erases only what the transaction inserted.
+  unordered_set<int> set{1};
+  {
+    UndoLog::Transaction transaction(log);
+    assert(!log.insert(set, 1));
+    assert(log.insert(set, 2));
+    assert(set.size() == 2);
+  }
+  assert(set.size() == 1 && set.count(1));
+  {
+    UndoLog::Transaction transaction(log);
+    assert(log.insert(set, 3));
+    transaction.commit();
+  }
+  assert(set.size() == 2 && set.count(3));
 }

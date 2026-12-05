@@ -6,7 +6,7 @@
  * one frame per call), the call stack, and how control leaves a statement
  * (return, break, continue, the last exit code). Placeholder until the
  * evaluator is written; it reads symbols through the AST, never through a
- * TypeContext.
+ * CheckContext.
  */
 class EvalContext {
 public:

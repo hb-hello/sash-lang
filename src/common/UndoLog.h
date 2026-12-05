@@ -5,6 +5,7 @@
 #include <memory>
 #include <type_traits>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -140,6 +141,28 @@ public:
     record([&values, key]() noexcept { values.erase(key); });
     try {
       bool inserted = values.try_emplace(move(key), move(value)).second;
+      if (!inserted)
+        actions_.pop_back();
+      return inserted;
+    } catch (...) {
+      actions_.pop_back();
+      throw;
+    }
+  }
+
+  // The set counterpart of the map insert above, with the same rules:
+  // false for a key already present, and rollback erases only keys this
+  // transaction inserted.
+  template <class Key, class Hash, class Equal, class Alloc>
+  bool insert(unordered_set<Key, Hash, Equal, Alloc> &values,
+              type_identity_t<Key> key) {
+    if (values.find(key) != values.end())
+      return false;
+    if (!active())
+      return values.insert(move(key)).second;
+    record([&values, key]() noexcept { values.erase(key); });
+    try {
+      bool inserted = values.insert(move(key)).second;
       if (!inserted)
         actions_.pop_back();
       return inserted;

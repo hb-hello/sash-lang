@@ -50,6 +50,7 @@ test: $(BUILD)/sashcheck
 $(BUILD)/tests/unit/undo-log: src/common/UndoLog.C
 $(BUILD)/tests/unit/bindings: src/common/UndoLog.C
 $(BUILD)/tests/unit/scopes: src/common/UndoLog.C
+$(BUILD)/tests/unit/types: src/common/UndoLog.C src/check/Type.C
 
 $(BUILD)/tests/unit/%: tests/unit/%.cpp $(HEADERS) | $(BUILD)/tests/unit
 	$(CXX) $(CXXFLAGS) $(CPPFLAGS) -UNDEBUG -o $@ $(filter %.cpp %.C,$^)

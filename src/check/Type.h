@@ -6,6 +6,7 @@
 #include <memory>
 #include <ostream>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -30,7 +31,7 @@ using namespace std;
  *   VAR                   a type variable
  *
  * A variable is bound by unification through its mutable `binding`, so a
- * `const Type *` (what typeCheck returns) still takes part in inference.
+ * `const Type *` (what ExprNode::check returns) still takes part in inference.
  * Always look at a type through resolve().
  */
 class Type {
@@ -59,6 +60,12 @@ public:
   // definition. Generalization quantifies variables deeper than the
   // definition being generalized.
   mutable int level = 0;
+
+  // VAR: kinds this variable must never be bound to, such as VOID for a
+  // type used as a value. Added by TypeStore::forbidKind and enforced by
+  // unify; restored on transaction rollback. Only meaningful while the
+  // variable is unbound.
+  mutable unordered_set<Kind> forbiddenKinds;
 
   Type(const Type &) = delete;
   Type &operator=(const Type &) = delete;
@@ -195,8 +202,15 @@ public:
   // A failed unification is not undone immediately: earlier changes remain
   // available for diagnostics. Rolling back the shared transaction undoes
   // them together with earlier successful unifications and allocations.
-  // Without an active transaction, changes are permanent.
+  // Without an active transaction, changes are permanent. Binding a
+  // variable to a kind it forbids fails; binding it to another variable
+  // passes its forbidden kinds on to that variable.
   bool unify(const Type *a, const Type *b);
+  // Constrains type never to resolve to kind; kind is not VAR. A known type
+  // is checked now. An unbound variable records the kind, so unify enforces
+  // it when the variable is bound later. Only the outermost kind counts:
+  // forbidding VOID on List(a) says nothing about a. False on a violation.
+  bool forbidKind(const Type *type, Type::Kind kind);
   // Obtain the type for one function call (including built-in functions).
   // Replace each quantified variable with a fresh variable at the current
   // level, consistently throughout the type. Other variables stay shared.

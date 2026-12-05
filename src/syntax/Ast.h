@@ -31,8 +31,8 @@ using namespace std;
  *
  * Assignment 3 adds list, dictionary, and pair literals to the Assignment 2
  * tree. Add parsing and print implementations for these nodes, and implement
- * the declared typeCheck operations. The supplied declarations express the
- * AST shape; Type and TypeContext are designed and implemented by you.
+ * the declared check operations. The supplied declarations express the
+ * AST shape; Type and CheckContext are designed and implemented by you.
  * eval remains a placeholder for a later assignment.
  */
 
@@ -42,7 +42,7 @@ class EvalContext;
 class ExprNode;
 class StmtNode;
 class Type;
-class TypeContext;
+class CheckContext;
 
 // The three abstract categories share location and printing via AstNode.
 class AstNode : public ProgramElem {
@@ -53,9 +53,9 @@ public:
 class ExprNode : public AstNode {
 public:
   explicit ExprNode(const SrcLoc &loc) : AstNode(loc) {}
-  // A type checker derives a type for each expression.
-  virtual const Type *typeCheck(TypeContext &) {
-    throw logic_error("type checking is not implemented");
+  // Checking an expression derives its type.
+  virtual const Type *check(CheckContext &) {
+    throw logic_error("checking is not implemented");
   }
   virtual Value eval(EvalContext &) const {
     throw logic_error("evaluation is not implemented");
@@ -76,8 +76,8 @@ class StmtNode : public AstNode {
 public:
   explicit StmtNode(const SrcLoc &loc) : AstNode(loc) {}
   // A statement is checked for validity and evaluated for its effects.
-  virtual void typeCheck(TypeContext &) {
-    throw logic_error("type checking is not implemented");
+  virtual void check(CheckContext &) {
+    throw logic_error("checking is not implemented");
   }
   virtual void eval(EvalContext &) const {
     throw logic_error("evaluation is not implemented");
@@ -88,8 +88,8 @@ class CmdNode : public AstNode {
 public:
   explicit CmdNode(const SrcLoc &loc) : AstNode(loc) {}
   // A command checks embedded expressions and evaluates to exit status.
-  virtual void typeCheck(TypeContext &) {
-    throw logic_error("type checking is not implemented");
+  virtual void check(CheckContext &) {
+    throw logic_error("checking is not implemented");
   }
   virtual int eval(EvalContext &) const {
     throw logic_error("evaluation is not implemented");
@@ -105,7 +105,7 @@ public:
       : ExprNode(loc), value_(move(value)) {}
 
   const Value &value() const { return value_; }
-  const Type *typeCheck(TypeContext &) override;
+  const Type *check(CheckContext &) override;
   void print(ostream &out, int indent = 0) const override;
 };
 
@@ -117,7 +117,7 @@ public:
   VarExpr(string name, const SrcLoc &loc) : ExprNode(loc), name_(move(name)) {}
 
   const string &name() const { return name_; }
-  const Type *typeCheck(TypeContext &) override;
+  const Type *check(CheckContext &) override;
   void print(ostream &out, int indent = 0) const override;
 };
 
@@ -160,7 +160,7 @@ public:
     return i < args_.size() ? args_[i].get() : nullptr;
   }
 
-  const Type *typeCheck(TypeContext &) override;
+  const Type *check(CheckContext &) override;
   void print(ostream &out, int indent = 0) const override;
 };
 
@@ -183,7 +183,7 @@ public:
   }
 
   void addArg(ExprNode *arg) { args_.emplace_back(arg); }
-  const Type *typeCheck(TypeContext &) override;
+  const Type *check(CheckContext &) override;
   void print(ostream &out, int indent = 0) const override;
 };
 
@@ -198,7 +198,7 @@ public:
   unsigned size() const { return elems_.size(); }
   ExprNode *elem(unsigned i) { return elems_[i].get(); }
   const ExprNode *elem(unsigned i) const { return elems_[i].get(); }
-  const Type *typeCheck(TypeContext &) override;
+  const Type *check(CheckContext &) override;
   void print(ostream &out, int indent = 0) const override;
 };
 
@@ -211,7 +211,7 @@ public:
   unsigned size() const { return elems_.size(); }
   ExprNode *elem(unsigned i) { return elems_[i].get(); }
   const ExprNode *elem(unsigned i) const { return elems_[i].get(); }
-  const Type *typeCheck(TypeContext &) override;
+  const Type *check(CheckContext &) override;
   void print(ostream &out, int indent = 0) const override;
 };
 
@@ -226,7 +226,7 @@ public:
   ExprNode *value(unsigned i) { return entries_[i].second.get(); }
   const ExprNode *key(unsigned i) const { return entries_[i].first.get(); }
   const ExprNode *value(unsigned i) const { return entries_[i].second.get(); }
-  const Type *typeCheck(TypeContext &) override;
+  const Type *check(CheckContext &) override;
   void print(ostream &out, int indent = 0) const override;
 };
 
@@ -239,7 +239,7 @@ public:
       : ExprNode(loc), text_(move(text)) {}
 
   const string &text() const { return text_; }
-  const Type *typeCheck(TypeContext &) override;
+  const Type *check(CheckContext &) override;
   void print(ostream &out, int indent = 0) const override;
 };
 
@@ -253,7 +253,7 @@ public:
 
   const CmdNode *cmd() const { return cmd_.get(); }
   CmdNode *cmd() { return cmd_.get(); }
-  const Type *typeCheck(TypeContext &) override;
+  const Type *check(CheckContext &) override;
   void print(ostream &out, int indent = 0) const override;
 };
 
@@ -267,7 +267,7 @@ public:
 
   const CmdNode *cmd() const { return cmd_.get(); }
   CmdNode *cmd() { return cmd_.get(); }
-  const Type *typeCheck(TypeContext &) override;
+  const Type *check(CheckContext &) override;
   void print(ostream &out, int indent = 0) const override;
   void printCond(ostream &out, int indent = 0) const override;
 };
@@ -300,7 +300,7 @@ public:
   }
 
   void add(StmtNode *stmt) { stmts_.emplace_back(stmt); }
-  void typeCheck(TypeContext &) override;
+  void check(CheckContext &) override;
   void print(ostream &out, int indent = 0) const override;
 };
 
@@ -317,7 +317,7 @@ public:
   VarExpr *target() { return target_.get(); }
   const ExprNode *value() const { return value_.get(); }
   ExprNode *value() { return value_.get(); }
-  void typeCheck(TypeContext &) override;
+  void check(CheckContext &) override;
   void print(ostream &out, int indent = 0) const override;
 };
 
@@ -330,7 +330,7 @@ public:
 
   const ExprNode *expr() const { return expr_.get(); }
   ExprNode *expr() { return expr_.get(); }
-  void typeCheck(TypeContext &) override;
+  void check(CheckContext &) override;
   void print(ostream &out, int indent = 0) const override;
 };
 
@@ -343,7 +343,7 @@ public:
 
   const ExprNode *expr() const { return expr_.get(); }
   ExprNode *expr() { return expr_.get(); }
-  void typeCheck(TypeContext &) override;
+  void check(CheckContext &) override;
   void print(ostream &out, int indent = 0) const override;
 };
 
@@ -357,7 +357,7 @@ public:
 
   const CmdNode *cmd() const { return cmd_.get(); }
   CmdNode *cmd() { return cmd_.get(); }
-  void typeCheck(TypeContext &) override;
+  void check(CheckContext &) override;
   void print(ostream &out, int indent = 0) const override;
 };
 
@@ -379,7 +379,7 @@ public:
   CompoundStmt *thenStmt() { return then_.get(); }
   const StmtNode *elseStmt() const { return else_.get(); }
   StmtNode *elseStmt() { return else_.get(); }
-  void typeCheck(TypeContext &) override;
+  void check(CheckContext &) override;
   void print(ostream &out, int indent = 0) const override;
 };
 
@@ -396,21 +396,21 @@ public:
   ExprNode *cond() { return cond_.get(); }
   const CompoundStmt *body() const { return body_.get(); }
   CompoundStmt *body() { return body_.get(); }
-  void typeCheck(TypeContext &) override;
+  void check(CheckContext &) override;
   void print(ostream &out, int indent = 0) const override;
 };
 
 class BreakStmt : public StmtNode {
 public:
   explicit BreakStmt(const SrcLoc &loc) : StmtNode(loc) {}
-  void typeCheck(TypeContext &) override;
+  void check(CheckContext &) override;
   void print(ostream &out, int indent = 0) const override;
 };
 
 class ContinueStmt : public StmtNode {
 public:
   explicit ContinueStmt(const SrcLoc &loc) : StmtNode(loc) {}
-  void typeCheck(TypeContext &) override;
+  void check(CheckContext &) override;
   void print(ostream &out, int indent = 0) const override;
 };
 
@@ -443,7 +443,7 @@ public:
   FunDefStmt(string name, vector<Param *> *params, CompoundStmt *body,
              const SrcLoc &loc)
       : DefStmt(move(name), params, body, loc) {}
-  void typeCheck(TypeContext &) override;
+  void check(CheckContext &) override;
   void print(ostream &out, int indent = 0) const override;
 };
 
@@ -452,7 +452,7 @@ public:
   CmdDefStmt(string name, vector<Param *> *params, CompoundStmt *body,
              const SrcLoc &loc)
       : DefStmt(move(name), params, body, loc) {}
-  void typeCheck(TypeContext &) override;
+  void check(CheckContext &) override;
   void print(ostream &out, int indent = 0) const override;
 };
 
@@ -475,7 +475,7 @@ public:
   }
 
   void addArg(ExprNode *arg) { args_.emplace_back(arg); }
-  void typeCheck(TypeContext &) override;
+  void check(CheckContext &) override;
   void print(ostream &out, int indent = 0) const override;
 };
 
@@ -501,7 +501,7 @@ public:
     return i < args_.size() ? args_[i].get() : nullptr;
   }
 
-  void typeCheck(TypeContext &) override;
+  void check(CheckContext &) override;
   void print(ostream &out, int indent = 0) const override;
 };
 
@@ -523,7 +523,7 @@ public:
   CmdNode *cmd() { return cmd_.get(); }
   const ExprNode *file() const { return file_.get(); }
   ExprNode *file() { return file_.get(); }
-  void typeCheck(TypeContext &) override;
+  void check(CheckContext &) override;
   void print(ostream &out, int indent = 0) const override;
 };
 
