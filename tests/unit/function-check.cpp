@@ -157,7 +157,7 @@ int main() {
   assert(commandType->result() == ctx.types().intType());
   assert(ctx.types().instantiate(*oldCommand->get<Scheme>()) == commandType);
   assert(argvUse->bindings() == command->argv()->bindings());
-  assert(argvUse->bindings()->get<ReadOnly>());
+  assert(!argvUse->bindings()->get<ReadOnly>());
   assert(*argvUse->bindings()->get<ProgramElem *>() == command->argv());
   const Type *argvType = argvUse->bindings()->get<Scheme>()->type();
   assert(argvType->isList() && argvType->args[1]->isStr());
@@ -178,9 +178,13 @@ int main() {
   fails(ctx, *wrongType, "expected String");
   assert(wrongType->argv()->bindings() == nullptr);
 
-  auto badReplacement = makeCommand("greet", {},
+  auto writableArgv = makeCommand("writableArgv", {},
       new AssignStmt(new VarExpr("argv", {}), new ListExpr(nullptr, {}), {}));
-  fails(ctx, *badReplacement, "read-only");
+  check(ctx, *writableArgv);
+
+  auto badReplacement = makeCommand("greet", {},
+      new AssignStmt(new VarExpr("argv", {}), new ValueExpr(Value(1L), {}), {}));
+  fails(ctx, *badReplacement, "expected List(String)");
   assert(badReplacement->argv()->bindings() == nullptr);
   assert(ctx.scopes().lookup(ctx.symbols().find("greet")) == oldCommand);
   auto newCommand = makeCommand("greet", {});
@@ -337,5 +341,77 @@ int main() {
           new vector<ExprNode *>{parenthesizedString}, {}), {}));
   check(ctx, *stringExpr);
   assert(parenthesizedString->bindings() == stringExpr->param(0)->bindings());
+
+  // The public entry point initializes real built-ins once, even when the
+  // first user input fails. Later inputs reuse their bindings and schemes.
+  auto rejectedBuiltin = makeFunction("len", {}, returning());
+  auto rejectedProgram = unique_ptr<CompoundStmt>(block(rejectedBuiltin.release()));
+  try {
+    checkProgram(rejectedProgram.get());
+    assert(false);
+  } catch (const runtime_error &error) {
+    assert(string(error.what()).find("read-only") != string::npos);
+  }
+  auto *lenText = new VarExpr("len", {});
+  auto *lenList = new VarExpr("len", {});
+  auto builtinProgram = unique_ptr<CompoundStmt>(block(new ExprStmt(
+      new InvocationExpr(lenText,
+          new vector<ExprNode *>{new ValueExpr(Value(string("hello")), {})}, {}), {})));
+  builtinProgram->add(new ExprStmt(new InvocationExpr(lenList,
+      new vector<ExprNode *>{new ListExpr(nullptr, {})}, {}), {}));
+  checkProgram(builtinProgram.get());
+  assert(lenText->bindings() == lenList->bindings());
+  assert(lenText->bindings()->get<ReadOnly>());
+  assert(lenText->bindings()->get<ProgramElem *>() == nullptr);
+  auto *laterLen = new VarExpr("len", {});
+  auto laterProgram = unique_ptr<CompoundStmt>(block(new ExprStmt(
+      new InvocationExpr(laterLen,
+          new vector<ExprNode *>{new ListExpr(nullptr, {})}, {}), {})));
+  checkProgram(laterProgram.get());
+  assert(laterLen->bindings() == lenText->bindings());
+
+  auto call = [](const string &name, vector<ExprNode *> args) {
+    return new InvocationExpr(new VarExpr(name, {}),
+                              new vector<ExprNode *>(move(args)), {});
+  };
+  auto pair = []() {
+    return new TupleExpr(new vector<ExprNode *>{new ValueExpr(Value(1L), {}),
+        new ValueExpr(Value(string("text")), {})}, {});
+  };
+  auto *selected = new VarExpr("selectedComponent", {});
+  auto getProgram = unique_ptr<CompoundStmt>(block(new AssignStmt(selected,
+      call("get", {pair(), new ValueExpr(Value(1L), {})}), {})));
+  checkProgram(getProgram.get());
+  assert(resolve(selected->bindings()->get<Scheme>()->type())->isStr());
+
+  auto failsProgram = [](CompoundStmt *program, const string &message) {
+    unique_ptr<CompoundStmt> owned(program);
+    try {
+      checkProgram(program);
+      assert(false);
+    } catch (const runtime_error &error) {
+      assert(string(error.what()).find(message) != string::npos);
+    }
+  };
+  failsProgram(block(new ExprStmt(call("get", {pair(), new ValueExpr(Value(2L), {})}), {})),
+               "literal 0 or 1");
+  auto dynamicIndex = unique_ptr<CompoundStmt>(block(new AssignStmt(
+      new VarExpr("getIndex", {}), new ValueExpr(Value(0L), {}), {})));
+  checkProgram(dynamicIndex.get());
+  failsProgram(block(new ExprStmt(call("get", {pair(), new VarExpr("getIndex", {})}), {})),
+               "literal 0 or 1");
+  failsProgram(block(new ExprStmt(call("get", {pair()}), {})), "expects 2 arguments");
+  failsProgram(block(new ExprStmt(call("push", {new ListExpr(nullptr, {}),
+      new ValueExpr(Value(1L), {})}), {})), "writable variable");
+
+  auto mutableList = unique_ptr<CompoundStmt>(block(new AssignStmt(
+      new VarExpr("mutableList", {}), new ListExpr(nullptr, {}), {})));
+  mutableList->add(new ExprStmt(call("push", {new VarExpr("mutableList", {}),
+      new ValueExpr(Value(1L), {})}), {}));
+  checkProgram(mutableList.get());
+  auto argvMutation = makeCommand("argvMutation", {}, new ExprStmt(call("push", {
+      new VarExpr("argv", {}), new ValueExpr(Value(string("extra")), {})}), {}));
+  auto argvProgram = unique_ptr<CompoundStmt>(block(argvMutation.release()));
+  checkProgram(argvProgram.get());
 
 }

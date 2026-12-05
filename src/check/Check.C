@@ -68,7 +68,6 @@ Flow checkBlock(CheckContext &ctx, StmtNode *body, ScopeKind kind) {
 Bindings *declare(CheckContext &ctx, const string &name, NameKind kind,
                   const Scheme &scheme, ProgramElem *node,
                   bool replace = false) {
-  assert(node);
   const Symbol *symbol = ctx.symbols().insert(name);
   bool exists = ctx.scopes().lookupLocal(symbol) != nullptr;
   if (exists && !replace)
@@ -76,13 +75,26 @@ Bindings *declare(CheckContext &ctx, const string &name, NameKind kind,
   Bindings *bindings = ctx.bindings().make();
   bindings->insert(kind);
   bindings->insert(scheme);
-  bindings->insert(node->loc());
-  bindings->insert<ProgramElem *>(node);
+  bindings->insert(node ? node->loc() : SrcLoc("<builtin>"));
+  if (node)
+    bindings->insert<ProgramElem *>(node);
   if (exists)
     ctx.scopes().replace(symbol, bindings);
   else
     ctx.scopes().insert(symbol, bindings);
   return bindings;
+}
+
+// Built-ins live in GLOBAL as ordinary functions protected by ReadOnly.
+void declareBuiltins(CheckContext &ctx) {
+  assert(ctx.scopes().depth() == 1 && ctx.scopes().kind() == ScopeKind::GLOBAL);
+  for (const Builtin &builtin : builtinSchemes(ctx.types())) {
+    Bindings *bindings = declare(ctx, builtin.name, NameKind::FUNCTION,
+                                builtin.scheme, nullptr);
+    if (!bindings)
+      error(SrcLoc("<builtin>"), "'" + builtin.name + "' is already declared");
+    bindings->insert(ReadOnly{});
+  }
 }
 
 // Read-only declarations cannot be assigned, redefined, or shadowed.
@@ -212,8 +224,6 @@ void checkCmdArg(CheckContext &ctx, ExprNode *arg,
 // Checks a call of the function declared by bindings, named name, with
 // args, and returns the type of its result. Each call instantiates the
 // function's scheme, so calls of a polymorphic function are independent.
-// TODO: built-ins (BuiltinChecks::callType for the type, checkArgs after
-// the arguments) once they are declared.
 const Type *checkFunctionCall(CheckContext &ctx, const string &name,
                               Bindings *bindings,
                               const vector<unique_ptr<ExprNode>> &args,
@@ -226,15 +236,37 @@ const Type *checkFunctionCall(CheckContext &ctx, const string &name,
                    (fun->arity() == 1 ? " argument" : " arguments") +
                    ", found " + to_string(args.size()));
 
+  vector<ExprNode *> checkedArgs;
+  checkedArgs.reserve(args.size());
   for (size_t i = 0; i < args.size(); ++i) {
     string item = "argument " + to_string(i + 1) + " of '" + name + "'";
     const Type *type = checkNotVoid(ctx, args[i].get(), item);
     requireType(ctx, type, fun->param(i), args[i]->loc(), item);
+    checkedArgs.push_back(args[i].get());
   }
+  CheckResult result = checkBuiltin(name, ctx.types(), checkedArgs, fun);
+  if (!result.success)
+    error(loc, "'" + name + "': " +
+                   result.message.value_or("built-in argument check failed"));
   return fun->result();
 }
 
 } // namespace
+
+// Initialize built-ins once, independently of each input's transaction.
+// A failed input rolls back its changes without removing the built-ins.
+void checkProgram(CompoundStmt *program) {
+  static CheckContext &ctx = []() -> CheckContext & {
+    CheckContext &context = checkContext();
+    UndoLog::Transaction transaction(context.undoLog());
+    declareBuiltins(context);
+    transaction.commit();
+    return context;
+  }();
+  UndoLog::Transaction transaction(ctx.undoLog());
+  program->check(ctx);
+  transaction.commit();
+}
 
 // ---------------------------------------------------------------------------
 // Expressions
@@ -597,7 +629,6 @@ Flow CmdDefStmt::check(CheckContext &ctx) {
         declare(ctx, "argv", NameKind::VARIABLE,
                 Scheme::monomorphic(types.listOf(stringType)), argv());
     assert(arguments);
-    arguments->insert(ReadOnly{});
     argv()->bind(ctx, arguments);
   }
 

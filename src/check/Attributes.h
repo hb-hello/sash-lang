@@ -20,7 +20,7 @@
  *                 assignment target, Param, FunDefStmt, or CmdDefStmt.
  *                 Borrowed; the AST must outlive uses of the pointer.
  *   ReadOnly  names that cannot be assigned, redefined, or shadowed
- *             (built-in functions, argv).
+ *             (built-in functions).
  */
 
 enum class NameKind { VARIABLE, FUNCTION, COMMAND };

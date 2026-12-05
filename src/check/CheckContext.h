@@ -12,7 +12,7 @@ class CompoundStmt;
 /*
  * The state the check phase builds up and keeps from one input to the next.
  * A plain owner: it holds no checking rules of its own. Those live in Check.C
- * (and Builtins.C), which work on the stores through the accessors below.
+ * and work on the stores through the accessors below.
  *
  *   undoLog()   the journal. checkProgram runs each input in a transaction,
  *               so a check error undoes everything that input added: type
