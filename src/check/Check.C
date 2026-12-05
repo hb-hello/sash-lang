@@ -214,7 +214,7 @@ void checkCmdArg(CheckContext &ctx, ExprNode *arg,
       return;
     }
     if (auto *literal = dynamic_cast<ValueExpr *>(arg))
-      if (allowIntegerText && literal->value().type() == Value::INT_VALUE)
+      if (allowIntegerText && literal->value().type() == Literal::INT_VALUE)
         return;
   }
   const Type *type = checkNotVoid(ctx, arg, what);
@@ -274,11 +274,11 @@ void checkProgram(CompoundStmt *program) {
 const Type *ValueExpr::check(CheckContext &ctx) {
   // A literal: its type follows from the value's tag alone.
   switch (value_.type()) {
-  case Value::INT_VALUE:
+  case Literal::INT_VALUE:
     return ctx.types().intType();
-  case Value::STRING_VALUE:
+  case Literal::STRING_VALUE:
     return ctx.types().stringType();
-  case Value::BOOL_VALUE:
+  case Literal::BOOL_VALUE:
     return ctx.types().boolType();
   }
   throw logic_error("ValueExpr with an unknown value tag");

@@ -136,7 +136,7 @@ int main() {
     fails(ctx, *fn, "read-only"); // no shadowing in nested definitions
   }
   AssignStmt assignment(new VarExpr("builtin", {}),
-                        new ValueExpr(Value(1L), {}), {});
+                        new ValueExpr(Literal(1L), {}), {});
   try {
     UndoLog::Transaction transaction(ctx.undoLog());
     assignment.check(ctx);
@@ -174,7 +174,7 @@ int main() {
   auto duplicateCmd = makeCommand("duplicateCmd", {"argv", "argv"});
   fails(ctx, *duplicateCmd, "duplicate parameter");
   auto wrongType = makeCommand("wrongType", {"x"},
-      new AssignStmt(new VarExpr("x", {}), new ValueExpr(Value(1L), {}), {}));
+      new AssignStmt(new VarExpr("x", {}), new ValueExpr(Literal(1L), {}), {}));
   fails(ctx, *wrongType, "expected String");
   assert(wrongType->argv()->bindings() == nullptr);
 
@@ -183,7 +183,7 @@ int main() {
   check(ctx, *writableArgv);
 
   auto badReplacement = makeCommand("greet", {},
-      new AssignStmt(new VarExpr("argv", {}), new ValueExpr(Value(1L), {}), {}));
+      new AssignStmt(new VarExpr("argv", {}), new ValueExpr(Literal(1L), {}), {}));
   fails(ctx, *badReplacement, "expected List(String)");
   assert(badReplacement->argv()->bindings() == nullptr);
   assert(ctx.scopes().lookup(ctx.symbols().find("greet")) == oldCommand);
@@ -211,21 +211,21 @@ int main() {
   auto *condition = new VarExpr("condition", {});
   auto branches = makeFunction("branches", {"condition"},
       new IfStmt(condition, block(returning(nullptr)),
-                 new IfStmt(new ValueExpr(Value(true), {}),
+                 new IfStmt(new ValueExpr(Literal(true), {}),
                             block(returning(nullptr)),
                             block(returning(nullptr)), {}), {}));
   check(ctx, *branches);
   assert(resolve(branches->param(0)->bindings()->get<Scheme>()->type()) ==
          ctx.types().boolType());
   auto partial = makeFunction("partial", {},
-      new IfStmt(new ValueExpr(Value(true), {}),
+      new IfStmt(new ValueExpr(Literal(true), {}),
                  block(returning(nullptr)), nullptr, {}));
   fails(ctx, *partial, "not every path");
   auto badCondition = makeFunction("badCondition", {},
-      new IfStmt(new ValueExpr(Value(1L), {}), block(), nullptr, {}));
+      new IfStmt(new ValueExpr(Literal(1L), {}), block(), nullptr, {}));
   fails(ctx, *badCondition, "expected bool");
   auto loopReturn = makeFunction("loopReturn", {},
-      new WhileStmt(new ValueExpr(Value(true), {}),
+      new WhileStmt(new ValueExpr(Literal(true), {}),
                     block(returning(nullptr)), {}));
   fails(ctx, *loopReturn, "not every path");
 
@@ -233,36 +233,36 @@ int main() {
   auto *thenTarget = new VarExpr("branchLocal", {});
   auto *elseTarget = new VarExpr("branchLocal", {});
   auto separate = makeCommand("separate", {},
-      new IfStmt(new ValueExpr(Value(true), {}),
-          block(new AssignStmt(thenTarget, new ValueExpr(Value(1L), {}), {})),
-          block(new AssignStmt(elseTarget, new ValueExpr(Value(false), {}), {})), {}));
+      new IfStmt(new ValueExpr(Literal(true), {}),
+          block(new AssignStmt(thenTarget, new ValueExpr(Literal(1L), {}), {})),
+          block(new AssignStmt(elseTarget, new ValueExpr(Literal(false), {}), {})), {}));
   check(ctx, *separate);
   assert(thenTarget->bindings() != elseTarget->bindings());
   assert(ctx.scopes().lookup(ctx.symbols().find("branchLocal")) == nullptr);
   auto invalidElse = makeCommand("invalidElse", {},
-      new IfStmt(new ValueExpr(Value(true), {}),
-                 block(returning(new ValueExpr(Value(1L), {}))),
+      new IfStmt(new ValueExpr(Literal(true), {}),
+                 block(returning(new ValueExpr(Literal(1L), {}))),
                  block(new ExprStmt(new VarExpr("undefinedElse", {}), {})), {}));
   fails(ctx, *invalidElse, "undefined name"); // else checked even after Returns
   auto forbiddenLoopDef = makeCommand("forbiddenLoopDef", {},
-      new WhileStmt(new ValueExpr(Value(true), {}),
+      new WhileStmt(new ValueExpr(Literal(true), {}),
                     block(makeCommand("notAllowed", {}).release()), {}));
   fails(ctx, *forbiddenLoopDef, "command definitions are only allowed");
 
-  auto intCommand = makeCommand("intCommand", {}, returning(new ValueExpr(Value(0L), {})));
+  auto intCommand = makeCommand("intCommand", {}, returning(new ValueExpr(Literal(0L), {})));
   check(ctx, *intCommand);
   auto bareCommand = makeCommand("bareCommand", {}, returning());
   fails(ctx, *bareCommand, "void, expected int");
   auto stringCommand = makeCommand("stringCommand", {},
-                                   returning(new ValueExpr(Value(string("bad")), {})));
+                                   returning(new ValueExpr(Literal(string("bad")), {})));
   fails(ctx, *stringCommand, "expected int");
   auto mixedReturns = makeFunction("mixedReturns", {},
-      new IfStmt(new ValueExpr(Value(true), {}), block(returning()),
-                 block(returning(new ValueExpr(Value(1L), {}))), {}));
+      new IfStmt(new ValueExpr(Literal(true), {}), block(returning()),
+                 block(returning(new ValueExpr(Literal(1L), {}))), {}));
   fails(ctx, *mixedReturns, "expected void");
   auto loopControl = makeCommand("loopControl", {},
-      new WhileStmt(new ValueExpr(Value(true), {}),
-          block(new IfStmt(new ValueExpr(Value(true), {}),
+      new WhileStmt(new ValueExpr(Literal(true), {}),
+          block(new IfStmt(new ValueExpr(Literal(true), {}),
                     block(new BreakStmt({})), block(new ContinueStmt({})), {})), {}));
   check(ctx, *loopControl);
   auto noLoopBreak = makeCommand("noLoopBreak", {}, new BreakStmt({}));
@@ -296,7 +296,7 @@ int main() {
   auto *literalArg = new VarExpr("literalWord", {});
   auto caller = makeCommand("primitiveCaller", {"text"},
       new CmdStmt(new PrimitiveCmd(callHead,
-          new vector<ExprNode *>{stringArg, new ValueExpr(Value(7L), {}), literalArg},
+          new vector<ExprNode *>{stringArg, new ValueExpr(Literal(7L), {}), literalArg},
           {}), {}));
   check(ctx, *caller); // bare integer and extra literal argument are accepted
   assert(callHead->bindings() == targetCommand->bindings());
@@ -310,7 +310,7 @@ int main() {
   fails(ctx, *tooFew, "expects at least 2 arguments, found 1");
   assert(shortHead->bindings() == nullptr); // failed call binding rolls back
 
-  auto *parenthesizedInt = new ValueExpr(Value(7L), {});
+  auto *parenthesizedInt = new ValueExpr(Literal(7L), {});
   parenthesizedInt->setParenthesized();
   auto badExtra = makeCommand("primitiveBadExtra", {},
       new CmdStmt(new PrimitiveCmd(new VarExpr("primitiveTarget", {}),
@@ -328,7 +328,7 @@ int main() {
 
   auto intArg = makeCommand("primitiveIntVariable", {});
   intArg->body()->add(new AssignStmt(new VarExpr("number", {}),
-                                    new ValueExpr(Value(7L), {}), {}));
+                                    new ValueExpr(Literal(7L), {}), {}));
   intArg->body()->add(new CmdStmt(new PrimitiveCmd(
       new ShellWordExpr("/bin/echo", {}),
       new vector<ExprNode *>{new VarExpr("number", {})}, {}), {}));
@@ -356,7 +356,7 @@ int main() {
   auto *lenList = new VarExpr("len", {});
   auto builtinProgram = unique_ptr<CompoundStmt>(block(new ExprStmt(
       new InvocationExpr(lenText,
-          new vector<ExprNode *>{new ValueExpr(Value(string("hello")), {})}, {}), {})));
+          new vector<ExprNode *>{new ValueExpr(Literal(string("hello")), {})}, {}), {})));
   builtinProgram->add(new ExprStmt(new InvocationExpr(lenList,
       new vector<ExprNode *>{new ListExpr(nullptr, {})}, {}), {}));
   checkProgram(builtinProgram.get());
@@ -375,12 +375,12 @@ int main() {
                               new vector<ExprNode *>(move(args)), {});
   };
   auto pair = []() {
-    return new TupleExpr(new vector<ExprNode *>{new ValueExpr(Value(1L), {}),
-        new ValueExpr(Value(string("text")), {})}, {});
+    return new TupleExpr(new vector<ExprNode *>{new ValueExpr(Literal(1L), {}),
+        new ValueExpr(Literal(string("text")), {})}, {});
   };
   auto *selected = new VarExpr("selectedComponent", {});
   auto getProgram = unique_ptr<CompoundStmt>(block(new AssignStmt(selected,
-      call("get", {pair(), new ValueExpr(Value(1L), {})}), {})));
+      call("get", {pair(), new ValueExpr(Literal(1L), {})}), {})));
   checkProgram(getProgram.get());
   assert(resolve(selected->bindings()->get<Scheme>()->type())->isStr());
 
@@ -393,24 +393,24 @@ int main() {
       assert(string(error.what()).find(message) != string::npos);
     }
   };
-  failsProgram(block(new ExprStmt(call("get", {pair(), new ValueExpr(Value(2L), {})}), {})),
+  failsProgram(block(new ExprStmt(call("get", {pair(), new ValueExpr(Literal(2L), {})}), {})),
                "literal 0 or 1");
   auto dynamicIndex = unique_ptr<CompoundStmt>(block(new AssignStmt(
-      new VarExpr("getIndex", {}), new ValueExpr(Value(0L), {}), {})));
+      new VarExpr("getIndex", {}), new ValueExpr(Literal(0L), {}), {})));
   checkProgram(dynamicIndex.get());
   failsProgram(block(new ExprStmt(call("get", {pair(), new VarExpr("getIndex", {})}), {})),
                "literal 0 or 1");
   failsProgram(block(new ExprStmt(call("get", {pair()}), {})), "expects 2 arguments");
   failsProgram(block(new ExprStmt(call("push", {new ListExpr(nullptr, {}),
-      new ValueExpr(Value(1L), {})}), {})), "writable variable");
+      new ValueExpr(Literal(1L), {})}), {})), "writable variable");
 
   auto mutableList = unique_ptr<CompoundStmt>(block(new AssignStmt(
       new VarExpr("mutableList", {}), new ListExpr(nullptr, {}), {})));
   mutableList->add(new ExprStmt(call("push", {new VarExpr("mutableList", {}),
-      new ValueExpr(Value(1L), {})}), {}));
+      new ValueExpr(Literal(1L), {})}), {}));
   checkProgram(mutableList.get());
   auto argvMutation = makeCommand("argvMutation", {}, new ExprStmt(call("push", {
-      new VarExpr("argv", {}), new ValueExpr(Value(string("extra")), {})}), {}));
+      new VarExpr("argv", {}), new ValueExpr(Literal(string("extra")), {})}), {}));
   auto argvProgram = unique_ptr<CompoundStmt>(block(argvMutation.release()));
   checkProgram(argvProgram.get());
 

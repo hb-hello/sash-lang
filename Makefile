@@ -34,7 +34,7 @@ $(BUILD)/sashcheck: src/driver.cpp $(SOURCES) $(GENERATED) $(HEADERS) $(BUILD)/p
 	$(RUN_CXX) $(CXXFLAGS) $(CPPFLAGS) -o $@ src/driver.cpp $(SOURCES) $(GENERATED)
 
 $(BUILD)/parser.cpp $(BUILD)/parser.hpp &: src/syntax/parser.y src/syntax/Ast.h \
-                                          src/common/ProgramElem.h src/common/Value.h | $(BUILD)
+                                          src/common/ProgramElem.h src/common/Value.h src/check/Literal.h | $(BUILD)
 	$(YACC) --defines=$(BUILD)/parser.hpp --output=$(BUILD)/parser.cpp $<
 
 $(BUILD)/lexer.cpp: src/syntax/lexer.l $(BUILD)/parser.hpp | $(BUILD)
@@ -51,7 +51,7 @@ $(BUILD)/tests/unit/undo-log: src/common/UndoLog.C
 $(BUILD)/tests/unit/bindings: src/common/UndoLog.C
 $(BUILD)/tests/unit/scopes: src/common/UndoLog.C
 $(BUILD)/tests/unit/types: src/common/UndoLog.C src/check/Type.C
-$(BUILD)/tests/unit/function-check: src/common/UndoLog.C src/common/Value.C \
+$(BUILD)/tests/unit/function-check: src/common/UndoLog.C src/check/Literal.C \
   src/syntax/Ast.C src/check/Check.C src/check/CheckContext.C src/check/Type.C \
   src/common/Builtins.C
 

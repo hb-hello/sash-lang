@@ -250,8 +250,8 @@ cmd_args
 cmd_arg
    : IDENTIFIER                 { $$ = new VarExpr(std::move(*$1), at(@1)); delete $1; }
    | WORD                       { $$ = new ShellWordExpr(std::move(*$1), at(@1)); delete $1; }
-   | STRING                     { $$ = new ValueExpr(Value(*$1), at(@1)); delete $1; }
-   | INTEGER                    { $$ = new ValueExpr(Value($1), at(@1)); }
+   | STRING                     { $$ = new ValueExpr(Literal(*$1), at(@1)); delete $1; }
+   | INTEGER                    { $$ = new ValueExpr(Literal($1), at(@1)); }
    | capture                    { $$ = $1; }
    | LPAREN expr RPAREN         { $$ = $2; $$->setParenthesized(); }
    ;
@@ -346,10 +346,10 @@ arg_arith
    ;
 
 primary
-   : INTEGER                    { $$ = new ValueExpr(Value($1), at(@1)); }
-   | STRING                     { $$ = new ValueExpr(Value(*$1), at(@1)); delete $1; }
-   | TRUE                       { $$ = new ValueExpr(Value(true), at(@1)); }
-   | FALSE                      { $$ = new ValueExpr(Value(false), at(@1)); }
+   : INTEGER                    { $$ = new ValueExpr(Literal($1), at(@1)); }
+   | STRING                     { $$ = new ValueExpr(Literal(*$1), at(@1)); delete $1; }
+   | TRUE                       { $$ = new ValueExpr(Literal(true), at(@1)); }
+   | FALSE                      { $$ = new ValueExpr(Literal(false), at(@1)); }
    | IDENTIFIER                 { $$ = new VarExpr(std::move(*$1), at(@1)); delete $1; }
    | capture                    { $$ = $1; }
    | LPAREN expr RPAREN         { $$ = $2; }

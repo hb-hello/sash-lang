@@ -3,6 +3,7 @@
 
 #include "ProgramElem.h"
 #include "Value.h"
+#include "Literal.h"
 
 #include <memory>
 #include <stdexcept>
@@ -103,13 +104,13 @@ public:
 
 class ValueExpr : public ExprNode {
 private:
-  Value value_;
+  Literal value_;
 
 public:
-  ValueExpr(Value value, const SrcLoc &loc)
+  ValueExpr(Literal value, const SrcLoc &loc)
       : ExprNode(loc), value_(move(value)) {}
 
-  const Value &value() const { return value_; }
+  const Literal &value() const { return value_; }
   const Type *check(CheckContext &) override;
   void print(ostream &out, int indent = 0) const override;
 };
