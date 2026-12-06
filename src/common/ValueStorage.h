@@ -6,7 +6,8 @@
 
 #include <unordered_map>
 
-// Internal to value implementations. Evaluator code uses Value/ValueOps.
+// Internal to value and builtin implementations. Evaluator code uses their
+// public interfaces, never these storage types.
 namespace value_detail {
 using List = std::vector<Value>;
 using Dict = std::unordered_map<Value, Value, ValueHash>;

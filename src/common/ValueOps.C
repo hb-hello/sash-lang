@@ -179,3 +179,33 @@ bool asBool(const Value &value) {
   return value.payload() != 0;
 }
 } // namespace value_ops
+
+Value get(const Value &container, const Value &key) {
+  using namespace value_detail;
+  if (container.type() == DICT_VALUE) {
+    const auto &dict = storage<Dict>(container);
+    const auto entry = dict.find(key);
+    if (entry == dict.end())
+      throw std::out_of_range("Dictionary key not found");
+    return entry->second;
+  }
+  const auto index = value_ops::asInt(key);
+  if (index < 0)
+    throw std::out_of_range("Negative container index");
+  const auto position = static_cast<std::size_t>(index);
+  switch (container.type()) {
+  case STRING_VALUE:
+    return Value::integer(static_cast<unsigned char>(
+        storage<std::string>(container).at(position)));
+  case LIST_VALUE:
+    return storage<List>(container).at(position);
+  case TUPLE_VALUE: {
+    const auto &pair = storage<Pair>(container);
+    if (position > 1)
+      throw std::out_of_range("Tuple index must be 0 or 1");
+    return position == 0 ? pair.first : pair.second;
+  }
+  default:
+    throw std::logic_error("Indexing requires a container or tuple");
+  }
+}

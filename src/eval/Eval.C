@@ -7,6 +7,7 @@
 
 #include <stdexcept>
 #include <cassert>
+#include <unordered_set>
 
 EvalContext &evalContext() {
   static EvalContext context;
@@ -46,6 +47,37 @@ Value ValueExpr::eval(EvalContext &) const {
   throw logic_error("ValueExpr with an unknown value tag");
 }
 
+Value ListExpr::eval(EvalContext &ctx) const {
+  std::vector<Value> values;
+  values.reserve(elems_.size());
+  for (const auto &elem : elems_)
+    values.push_back(elem->eval(ctx));
+  return Value::list(std::move(values));
+}
+
+Value TupleExpr::eval(EvalContext &ctx) const {
+  assert(elems_.size() == 2 && "expected 2 elements in tuple");
+  Value first = elems_[0]->eval(ctx);
+  Value second = elems_[1]->eval(ctx);
+  return Value::pair(std::move(first), std::move(second));
+}
+
+Value DictExpr::eval(EvalContext &ctx) const {
+  std::vector<std::pair<Value, Value>> entries;
+  entries.reserve(entries_.size());
+  std::unordered_set<Value, ValueHash> keys;
+  for (const auto &[keyExpr, valueExpr] : entries_) {
+    Value key = keyExpr->eval(ctx);
+    Value value = valueExpr->eval(ctx);
+    // Literal duplicate keys are errors; the factory also serves dictionary
+    // merging, where replacing an existing key is intentional.
+    if (!keys.insert(key).second)
+      throw std::runtime_error("Duplicate dictionary key");
+    entries.emplace_back(std::move(key), std::move(value));
+  }
+  return Value::dict(std::move(entries));
+}
+
 Value OpExpr::eval(EvalContext &ctx) const {
   namespace ops = value_ops;
   auto left = [&] { return args_[0]->eval(ctx); };
@@ -80,9 +112,10 @@ void CompoundStmt::eval(EvalContext &ctx) const {
     stmt->eval(ctx);
 }
 
-void AssignStmt::eval(EvalContext &ctx) const {
-  Value value = value_->eval(ctx);
-  const Bindings *bindings = target_->bindings();
+namespace {
+// Shared write-back for assignments and mutating builtin arguments.
+// Own the replacement before touching storage; global writes are journaled.
+void writeSlot(EvalContext &ctx, const Bindings *bindings, Value value) {
   assert(bindings && bindings->get<Offset>());
   const auto offset = bindings->get<Offset>()->offset;
   if (offset < 0) {
@@ -112,4 +145,10 @@ void AssignStmt::eval(EvalContext &ctx) const {
         });
   }
   globals[index] = std::move(value);
+}
+} // namespace
+
+void AssignStmt::eval(EvalContext &ctx) const {
+  Value value = value_->eval(ctx);
+  writeSlot(ctx, target_->bindings(), std::move(value));
 }

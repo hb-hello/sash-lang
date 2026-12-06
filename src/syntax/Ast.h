@@ -226,6 +226,7 @@ public:
   ExprNode *elem(unsigned i) { return elems_[i].get(); }
   const ExprNode *elem(unsigned i) const { return elems_[i].get(); }
   const Type *check(CheckContext &) override;
+  Value eval(EvalContext &) const override;
   void print(ostream &out, int indent = 0) const override;
 };
 
@@ -239,6 +240,7 @@ public:
   ExprNode *elem(unsigned i) { return elems_[i].get(); }
   const ExprNode *elem(unsigned i) const { return elems_[i].get(); }
   const Type *check(CheckContext &) override;
+  Value eval(EvalContext &) const override;
   void print(ostream &out, int indent = 0) const override;
 };
 
@@ -254,6 +256,7 @@ public:
   const ExprNode *key(unsigned i) const { return entries_[i].first.get(); }
   const ExprNode *value(unsigned i) const { return entries_[i].second.get(); }
   const Type *check(CheckContext &) override;
+  Value eval(EvalContext &) const override;
   void print(ostream &out, int indent = 0) const override;
 };
 

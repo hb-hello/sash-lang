@@ -270,7 +270,66 @@ static void checkOperatorEval() {
   }
 }
 
+static void checkAggregateEval() {
+  EvalContext ctx;
+  auto integer = [](long n) { return new ValueExpr(Literal(n), SrcLoc{}); };
+  ListExpr emptyList(nullptr, {});
+  DictExpr emptyDict(nullptr, {});
+  assert(emptyList.eval(ctx) == Value::list({}));
+  assert(emptyDict.eval(ctx) == Value::dict({}));
+  TupleExpr nested(new vector<ExprNode *>{
+      new ListExpr(new vector<ExprNode *>{integer(1),
+          new OpExpr(OpExpr::PLUS, integer(1), integer(1), {})}, {}),
+      new DictExpr(new vector<pair<ExprNode *, ExprNode *>>{
+          {new ValueExpr(Literal(string("key")), {}), integer(3)}}, {})}, {});
+  assert(nested.eval(ctx) == Value::pair(
+      Value::list({Value::integer(1), Value::integer(2)}),
+      Value::dict({{Value::string("key"), Value::integer(3)}})));
+
+  struct Observed : ValueExpr {
+    vector<int> &order;
+    int id;
+    bool fail;
+    Observed(vector<int> &order, int id, bool fail = false)
+        : ValueExpr(Literal(long(id)), {}), order(order), id(id), fail(fail) {}
+    Value eval(EvalContext &ctx) const override {
+      order.push_back(id);
+      if (fail) throw runtime_error("element failed");
+      return ValueExpr::eval(ctx);
+    }
+  };
+  vector<int> order;
+  ListExpr list(new vector<ExprNode *>{new Observed(order, 1), new Observed(order, 2)}, {});
+  list.eval(ctx);
+  assert((order == vector<int>{1, 2}));
+  order.clear();
+  TupleExpr tuple(new vector<ExprNode *>{new Observed(order, 1), new Observed(order, 2)}, {});
+  tuple.eval(ctx);
+  assert((order == vector<int>{1, 2}));
+  order.clear();
+  DictExpr dict(new vector<pair<ExprNode *, ExprNode *>>{
+      {new Observed(order, 1), new Observed(order, 2)},
+      {new Observed(order, 3), new Observed(order, 4)}}, {});
+  dict.eval(ctx);
+  assert((order == vector<int>{1, 2, 3, 4}));
+  order.clear();
+  ListExpr failing(new vector<ExprNode *>{new Observed(order, 1),
+      new Observed(order, 2, true), new Observed(order, 3)}, {});
+  try { failing.eval(ctx); assert(false); }
+  catch (const runtime_error &) { assert((order == vector<int>{1, 2})); }
+
+  // Equal container keys are duplicates even when independently allocated.
+  DictExpr duplicate(new vector<pair<ExprNode *, ExprNode *>>{
+      {new ListExpr(new vector<ExprNode *>{integer(1)}, {}), integer(2)},
+      {new ListExpr(new vector<ExprNode *>{integer(1)}, {}), integer(3)}}, {});
+  try { duplicate.eval(ctx); assert(false); }
+  catch (const runtime_error &error) {
+    assert(string(error.what()) == "Duplicate dictionary key");
+  }
+}
+
 int main() {
+  checkAggregateEval();
   checkOperatorEval();
   checkAssignmentEval();
   checkStorageLayout();
