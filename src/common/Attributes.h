@@ -3,6 +3,9 @@
 
 #include "ProgramElem.h"
 #include "Type.h"
+#include "Value.h"
+#include <optional>
+#include <span>
 #include <cstddef>
 
 /*
@@ -23,7 +26,9 @@
  *   ReadOnly  names that cannot be assigned, redefined, or shadowed
  *             (built-in functions).
  *   Offset    every variable: its global or invocation-local storage slot.
- *   FrameSize source functions/commands: slots needed by each invocation.
+ *   FrameSize all functions/commands: slots needed by each invocation.
+ *   BuiltinDef built-in functions: native implementation and write-back policy.
+ *              Source functions instead carry a ProgramElem* definition.
  */
 
 enum class NameKind { VARIABLE, FUNCTION, COMMAND };
@@ -36,10 +41,22 @@ struct Offset {
   std::ptrdiff_t offset;
 };
 
-// Attached to function/command bindings after checking their bodies.
-// Includes parameters and all locals, including block and loop locals.
+// Source definitions include parameters and all block/loop locals.
+// Builtins receive their arity as the frame size when declared by the checker.
 struct FrameSize {
   std::size_t size;
+};
+
+// The span borrows the callee AR's parameter slots. Arguments are evaluated
+// left-to-right in the caller before the callee frame is pushed. Native eval
+// returns normally (void uses Value{}); exceptions unwind the call guard.
+// Only the first argument may be written back: when mutatesFirst is true,
+// the evaluator assigns args[0] to its original variable AFTER popping the
+// callee frame, through the normal writeSlot path. No write-back
+// occurs on failure. resultType supplies the container tag for empty concat.
+struct BuiltinDef {
+  Value (*eval)(std::span<Value> args, std::optional<ValueType> resultType);
+  bool mutatesFirst;
 };
 
 #endif

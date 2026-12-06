@@ -140,6 +140,7 @@ public:
   // Finds the declaration this name refers to, binds it, and returns it.
   Bindings *resolve(CheckContext &);
   const Type *check(CheckContext &) override;
+  Value eval(EvalContext &) const override;
   void print(ostream &out, int indent = 0) const override;
 };
 
@@ -195,6 +196,8 @@ class InvocationExpr : public ExprNode {
 private:
   unique_ptr<ExprNode> callee_;
   vector<unique_ptr<ExprNode>> args_;
+  // Borrowed checked result type, used for empty-container builtin results.
+  const Type *resultType_ = nullptr;
 
 public:
   InvocationExpr(ExprNode *callee, vector<ExprNode *> *args, const SrcLoc &loc);
@@ -211,6 +214,7 @@ public:
 
   void addArg(ExprNode *arg) { args_.emplace_back(arg); }
   const Type *check(CheckContext &) override;
+  Value eval(EvalContext &) const override;
   void print(ostream &out, int indent = 0) const override;
 };
 
@@ -270,6 +274,7 @@ public:
 
   const string &text() const { return text_; }
   const Type *check(CheckContext &) override;
+  Value eval(EvalContext &) const override;
   void print(ostream &out, int indent = 0) const override;
 };
 
@@ -298,6 +303,7 @@ public:
   const CmdNode *cmd() const { return cmd_.get(); }
   CmdNode *cmd() { return cmd_.get(); }
   const Type *check(CheckContext &) override;
+  Value eval(EvalContext &) const override;
   void print(ostream &out, int indent = 0) const override;
   void printCond(ostream &out, int indent = 0) const override;
 };
@@ -356,6 +362,8 @@ public:
 class ExprStmt : public StmtNode {
 private:
   unique_ptr<ExprNode> expr_;
+  // Borrowed checked type: void calls have no result to display.
+  const Type *resultType_ = nullptr;
 
 public:
   ExprStmt(ExprNode *expr, const SrcLoc &loc) : StmtNode(loc), expr_(expr) {}
@@ -363,6 +371,7 @@ public:
   const ExprNode *expr() const { return expr_.get(); }
   ExprNode *expr() { return expr_.get(); }
   Flow check(CheckContext &) override;
+  void eval(EvalContext &) const override;
   void print(ostream &out, int indent = 0) const override;
 };
 
@@ -376,6 +385,7 @@ public:
   const ExprNode *expr() const { return expr_.get(); }
   ExprNode *expr() { return expr_.get(); }
   Flow check(CheckContext &) override;
+  void eval(EvalContext &) const override;
   void print(ostream &out, int indent = 0) const override;
 };
 
@@ -412,6 +422,7 @@ public:
   const StmtNode *elseStmt() const { return else_.get(); }
   StmtNode *elseStmt() { return else_.get(); }
   Flow check(CheckContext &) override;
+  void eval(EvalContext &) const override;
   void print(ostream &out, int indent = 0) const override;
 };
 
@@ -429,6 +440,7 @@ public:
   const CompoundStmt *body() const { return body_.get(); }
   CompoundStmt *body() { return body_.get(); }
   Flow check(CheckContext &) override;
+  void eval(EvalContext &) const override;
   void print(ostream &out, int indent = 0) const override;
 };
 
@@ -468,6 +480,8 @@ public:
   }
   const CompoundStmt *body() const { return body_.get(); }
   CompoundStmt *body() { return body_.get(); }
+  // Checking publishes definitions; executing a declaration does not call it.
+  void eval(EvalContext &) const override {}
 };
 
 class FunDefStmt : public DefStmt {

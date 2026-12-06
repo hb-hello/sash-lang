@@ -2,11 +2,14 @@
 #include "Attributes.h"
 #include "Bindings.h"
 #include "EvalContext.h"
+#include "EvalHelpers.h"
+#include "UndoLog.h"
 #include "Value.h"
 #include "ValueOps.h"
 
-#include <stdexcept>
 #include <cassert>
+#include <iostream>
+#include <stdexcept>
 #include <unordered_set>
 
 EvalContext &evalContext() {
@@ -23,7 +26,15 @@ int evaluateProgram(CompoundStmt *program) {
   try {
     if (!program)
       throw std::invalid_argument("Cannot evaluate a null program");
-    program->eval(evalContext());
+    EvalContext &ctx = evalContext();
+    auto &globals = ctx.globals();
+    // One snapshot covers every global write, including vector growth.
+    // Values share read-only storage; container updates replace their values.
+    // Registered after checking, this restores globals before checker undo.
+    log.record([&globals, snapshot = globals]() mutable noexcept {
+      globals.swap(snapshot);
+    });
+    program->eval(ctx);
   } catch (...) {
     log.rollback();
     throw;
@@ -32,6 +43,8 @@ int evaluateProgram(CompoundStmt *program) {
   // TODO: Return the last exit status once EvalContext tracks execution state.
   return 0;
 }
+
+// Expressions
 
 // translate Literal into Value
 
@@ -45,6 +58,56 @@ Value ValueExpr::eval(EvalContext &) const {
     return Value::boolean(value_.boolean());
   }
   throw logic_error("ValueExpr with an unknown value tag");
+}
+
+Value ShellWordExpr::eval(EvalContext &) const { return Value::string(text_); }
+
+Value CmdCondExpr::eval(EvalContext &ctx) const {
+  return Value::boolean(cmd_->eval(ctx) == 0);
+}
+
+Value VarExpr::eval(EvalContext &ctx) const {
+  const Bindings *bound = bindings();
+  assert(bound && bound->get<NameKind>());
+  switch (*bound->get<NameKind>()) {
+  case NameKind::VARIABLE: {
+    const auto *location = bound->get<Offset>();
+    assert(location);
+    const auto offset = location->offset;
+    if (offset >= 0)
+      return ctx.globals().at(static_cast<std::size_t>(offset));
+    assert(!ctx.callStack().empty() && ctx.callStack().back());
+    return ctx.callStack()
+        .back()
+        ->vals[static_cast<std::size_t>(-(offset + 1))];
+  }
+  case NameKind::FUNCTION:
+    // A bare function name calls its bound definition with no arguments.
+    return runDef(ctx, bound, {});
+  case NameKind::COMMAND:
+    throw std::logic_error("Commands cannot be evaluated as values");
+  }
+  throw std::logic_error("VarExpr bound to an unknown name kind");
+}
+
+Value InvocationExpr::eval(EvalContext &ctx) const {
+  const auto *callee = dynamic_cast<const VarExpr *>(callee_.get());
+  assert(callee && callee->bindings());
+  const Bindings *bound = callee->bindings();
+  assert(bound->get<NameKind>() &&
+         *bound->get<NameKind>() == NameKind::FUNCTION);
+
+  std::optional<ValueType> resultTag;
+  if (resultType_) {
+    const Type *type = resolve(resultType_);
+    if (type->isStr())
+      resultTag = STRING_VALUE;
+    else if (type->isList())
+      resultTag = LIST_VALUE;
+    else if (type->isDict())
+      resultTag = DICT_VALUE;
+  }
+  return runDef(ctx, bound, args_, resultTag);
 }
 
 Value ListExpr::eval(EvalContext &ctx) const {
@@ -89,66 +152,73 @@ Value OpExpr::eval(EvalContext &ctx) const {
     return Value::integer(-ops::asInt(left()));
   case NOT:
     return Value::boolean(!ops::asBool(left()));
-  case MULT: return binaryOpEager(left, right, ops::multiply);
-  case DIV: return binaryOpEager(left, right, ops::divide);
-  case MOD: return binaryOpEager(left, right, ops::modulo);
-  case PLUS: return binaryOpEager(left, right, ops::add);
-  case MINUS: return binaryOpEager(left, right, ops::subtract);
-  case CONCAT: return binaryOpEager(left, right, ops::concat);
-  case EQ: return binaryOpEager(left, right, ops::equal);
-  case NE: return binaryOpEager(left, right, ops::notEqual);
-  case LT: return binaryOpEager(left, right, ops::less);
-  case LE: return binaryOpEager(left, right, ops::lessEqual);
-  case GT: return binaryOpEager(left, right, ops::greater);
-  case GE: return binaryOpEager(left, right, ops::greaterEqual);
-  case AND: return binaryOpLazy(left, right, ops::LogicalAnd{});
-  case OR: return binaryOpLazy(left, right, ops::LogicalOr{});
+  case MULT:
+    return binaryOpEager(left, right, ops::multiply);
+  case DIV:
+    return binaryOpEager(left, right, ops::divide);
+  case MOD:
+    return binaryOpEager(left, right, ops::modulo);
+  case PLUS:
+    return binaryOpEager(left, right, ops::add);
+  case MINUS:
+    return binaryOpEager(left, right, ops::subtract);
+  case CONCAT:
+    return binaryOpEager(left, right, ops::concat);
+  case EQ:
+    return binaryOpEager(left, right, ops::equal);
+  case NE:
+    return binaryOpEager(left, right, ops::notEqual);
+  case LT:
+    return binaryOpEager(left, right, ops::less);
+  case LE:
+    return binaryOpEager(left, right, ops::lessEqual);
+  case GT:
+    return binaryOpEager(left, right, ops::greater);
+  case GE:
+    return binaryOpEager(left, right, ops::greaterEqual);
+  case AND:
+    return binaryOpLazy(left, right, ops::LogicalAnd{});
+  case OR:
+    return binaryOpLazy(left, right, ops::LogicalOr{});
   }
   throw logic_error("OpExpr with an unknown operator");
 }
+
+// TODO: Capture expression
+
+// Statements
 
 void CompoundStmt::eval(EvalContext &ctx) const {
   for (const auto &stmt : stmts_)
     stmt->eval(ctx);
 }
 
-namespace {
-// Shared write-back for assignments and mutating builtin arguments.
-// Own the replacement before touching storage; global writes are journaled.
-void writeSlot(EvalContext &ctx, const Bindings *bindings, Value value) {
-  assert(bindings && bindings->get<Offset>());
-  const auto offset = bindings->get<Offset>()->offset;
-  if (offset < 0) {
-    assert(!ctx.callStack().empty() && ctx.callStack().back());
-    // Local storage dies with the invocation before transaction rollback.
-    ctx.callStack().back()->vals[static_cast<std::size_t>(-(offset + 1))] =
-        std::move(value);
+void ExprStmt::eval(EvalContext &ctx) const {
+  Value result = expr_->eval(ctx);
+  if (resultType_ && resolve(resultType_)->kind == Type::VOID)
     return;
-  }
-
-  auto &globals = ctx.globals();
-  const auto index = static_cast<std::size_t>(offset);
-  if (index >= globals.size()) {
-    // Slots may have gaps when an earlier top-level branch was skipped.
-    // Record before resizing so allocation failure is also safe to undo.
-    ctx.undoLog().record([&globals, size = globals.size()]() noexcept {
-      while (globals.size() > size)
-        globals.pop_back();
-    });
-    globals.resize(index + 1);
-  } else {
-    // Capture the vector and index, not an element reference: later global
-    // declarations can reallocate the vector before rollback.
-    ctx.undoLog().record(
-        [&globals, index, old = globals[index]]() mutable noexcept {
-          globals[index] = std::move(old);
-        });
-  }
-  globals[index] = std::move(value);
+  result.print(std::cout);
+  std::cout << '\n';
 }
-} // namespace
+
+void ReturnStmt::eval(EvalContext &ctx) const {
+  assert(!ctx.callStack().empty());
+  throw ReturnValue{expr_ ? expr_->eval(ctx) : Value{}};
+}
 
 void AssignStmt::eval(EvalContext &ctx) const {
   Value value = value_->eval(ctx);
   writeSlot(ctx, target_->bindings(), std::move(value));
+}
+
+void IfStmt::eval(EvalContext &ctx) const {
+  if (value_ops::asBool(cond_->eval(ctx)))
+    then_->eval(ctx);
+  else if (else_)
+    else_->eval(ctx);
+}
+
+void WhileStmt::eval(EvalContext &ctx) const {
+  while (value_ops::asBool(cond_->eval(ctx)))
+    body_->eval(ctx);
 }

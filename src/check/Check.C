@@ -96,6 +96,8 @@ void declareBuiltins(CheckContext &ctx) {
     if (!bindings)
       error(SrcLoc("<builtin>"), "'" + builtin.name + "' is already declared");
     bindings->insert(ReadOnly{});
+    bindings->insert(FrameSize{builtin.scheme.type()->arity()});
+    bindings->insert(builtin.definition);
   }
 }
 
@@ -389,8 +391,11 @@ const Type *InvocationExpr::check(CheckContext &ctx) {
   const string &name = callee->name();
   Bindings *bindings = callee->resolve(ctx);
   switch (*bindings->get<NameKind>()) {
-  case NameKind::FUNCTION:
-    return checkFunctionCall(ctx, name, bindings, args_, loc());
+  case NameKind::FUNCTION: {
+    const Type *result = checkFunctionCall(ctx, name, bindings, args_, loc());
+    ctx.undoLog().assign(resultType_, result);
+    return result;
+  }
   case NameKind::VARIABLE:
     error(callee->loc(), "'" + name + "' is a variable, not a function");
   case NameKind::COMMAND:
@@ -501,8 +506,9 @@ Flow AssignStmt::check(CheckContext &ctx) {
 }
 
 Flow ExprStmt::check(CheckContext &ctx) {
-  // (expr) as a statement: check the expression.
-  expr_->check(ctx);
+  // Keep the type so evaluation can suppress void results.
+  const Type *type = expr_->check(ctx);
+  ctx.undoLog().assign(resultType_, type);
   return Flow::FallsThrough;
 }
 

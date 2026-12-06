@@ -45,7 +45,8 @@ using namespace std;
  *   Restoration should not allocate. Rollback during exception unwinding
  *   must be safe; a throwing undo action is a programming error.
  * - The journal does not intercept ordinary assignments. All persistent
- *   mutations must use assign() or a component's journal-aware operation.
+ *   mutations must be covered by an undo action: either an individual
+ *   operation or a snapshot registered before a whole phase (evaluation).
  */
 class UndoLog {
 private:

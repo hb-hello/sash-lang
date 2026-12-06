@@ -60,102 +60,30 @@ CheckResult checkBuiltin(const std::string &name, TypeStore &types,
   return found->second(types, args, callType);
 }
 
-std::vector<Builtin> builtinSchemes(TypeStore &types) {
-  std::vector<Builtin> builtins;
-  auto add = [&](const char *name, const Type *type) {
-    builtins.push_back({name, types.generalizeAll(type)});
-  };
-  auto container = [&](const Type *key, const Type *value) {
-    return types.cont(key, value, types.freshVar(), types.freshVar());
-  };
-
-  // len : cont(K,V,D,S) -> int
-  add("len", types.funOf({container(types.freshVar(), types.freshVar())},
-                         types.intType()));
-  {
-    // at : cont(K,V,D,S) * K -> V
-    const Type *k = types.freshVar(), *v = types.freshVar();
-    add("at", types.funOf({container(k, v), k}, v));
-  }
-  {
-    // insert : cont(K,V,D,S) * K * V -> void
-    const Type *k = types.freshVar(), *v = types.freshVar();
-    add("insert", types.funOf({container(k, v), k, v}, types.voidType()));
-  }
-  {
-    // remove : cont(K,V,D,S) * K -> V
-    const Type *k = types.freshVar(), *v = types.freshVar();
-    add("remove", types.funOf({container(k, v), k}, v));
-  }
-  {
-    // push : cont(K,V,0,S) * V -> void
-    const Type *v = types.freshVar();
-    const Type *c =
-        types.cont(types.freshVar(), v, types.zero(), types.freshVar());
-    add("push", types.funOf({c, v}, types.voidType()));
-  }
-  {
-    // pop : cont(K,V,0,S) -> V
-    const Type *v = types.freshVar();
-    const Type *c =
-        types.cont(types.freshVar(), v, types.zero(), types.freshVar());
-    add("pop", types.funOf({c}, v));
-  }
-  {
-    // keys : Dict(K,V) -> List(K)
-    const Type *k = types.freshVar(), *v = types.freshVar();
-    add("keys", types.funOf({types.dictOf(k, v)}, types.listOf(k)));
-  }
-  {
-    // vals : Dict(K,V) -> List(V)
-    const Type *k = types.freshVar(), *v = types.freshVar();
-    add("vals", types.funOf({types.dictOf(k, v)}, types.listOf(v)));
-  }
-  {
-    // keyvals : Dict(K,V) -> List((K,V))
-    const Type *k = types.freshVar(), *v = types.freshVar();
-    add("keyvals",
-        types.funOf({types.dictOf(k, v)}, types.listOf(types.tupleOf(k, v))));
-  }
-  {
-    // concat : List(cont(K,V,D,S)) -> cont(K,V,D,S)
-    const Type *c = container(types.freshVar(), types.freshVar());
-    add("concat", types.funOf({types.listOf(c)}, c));
-  }
-  // sum : cont(K,int,D,0) -> int
-  add("sum", types.funOf({types.cont(types.freshVar(), types.intType(),
-                                     types.freshVar(), types.zero())},
-                         types.intType()));
-  // trim : String -> String
-  add("trim", types.funOf({types.stringType()}, types.stringType()));
-  // get : (A,B) * int -> R. checkGet connects R to the selected component.
-  add("get", types.funOf({types.tupleOf(types.freshVar(), types.freshVar()),
-                          types.intType()},
-                         types.freshVar()));
-  return builtins;
-}
-
 namespace {
 using namespace value_detail;
 
 enum class RuntimeBuiltin {
   Len, At, Get, Insert, Remove, Push, Pop, Keys, Vals, Keyvals, Concat, Sum, Trim
 };
-struct RuntimeEntry { RuntimeBuiltin op; std::size_t arity; bool mutates; };
+template <RuntimeBuiltin op>
+Value evalNative(std::span<Value> args, std::optional<ValueType> resultType);
+
+struct RuntimeEntry { std::size_t arity; BuiltinDef definition; };
 const std::unordered_map<std::string, RuntimeEntry> runtimeBuiltins = {
-    {"len", {RuntimeBuiltin::Len, 1, false}},
-    {"at", {RuntimeBuiltin::At, 2, false}},
-    {"get", {RuntimeBuiltin::Get, 2, false}},
-    {"insert", {RuntimeBuiltin::Insert, 3, true}},
-    {"remove", {RuntimeBuiltin::Remove, 2, true}},
-    {"push", {RuntimeBuiltin::Push, 2, true}},
-    {"pop", {RuntimeBuiltin::Pop, 1, true}},
-    {"keys", {RuntimeBuiltin::Keys, 1, false}},
-    {"vals", {RuntimeBuiltin::Vals, 1, false}},
-    {"keyvals", {RuntimeBuiltin::Keyvals, 1, false}},
-    {"concat", {RuntimeBuiltin::Concat, 1, false}},
-    {"sum", {RuntimeBuiltin::Sum, 1, false}},
-    {"trim", {RuntimeBuiltin::Trim, 1, false}}};
+    {"len", {1, {evalNative<RuntimeBuiltin::Len>, false}}},
+    {"at", {2, {evalNative<RuntimeBuiltin::At>, false}}},
+    {"get", {2, {evalNative<RuntimeBuiltin::Get>, false}}},
+    {"insert", {3, {evalNative<RuntimeBuiltin::Insert>, true}}},
+    {"remove", {2, {evalNative<RuntimeBuiltin::Remove>, true}}},
+    {"push", {2, {evalNative<RuntimeBuiltin::Push>, true}}},
+    {"pop", {1, {evalNative<RuntimeBuiltin::Pop>, true}}},
+    {"keys", {1, {evalNative<RuntimeBuiltin::Keys>, false}}},
+    {"vals", {1, {evalNative<RuntimeBuiltin::Vals>, false}}},
+    {"keyvals", {1, {evalNative<RuntimeBuiltin::Keyvals>, false}}},
+    {"concat", {1, {evalNative<RuntimeBuiltin::Concat>, false}}},
+    {"sum", {1, {evalNative<RuntimeBuiltin::Sum>, false}}},
+    {"trim", {1, {evalNative<RuntimeBuiltin::Trim>, false}}}};
 
 void requireTag(const Value &value, ValueType tag) {
   if (value.type() != tag)
@@ -269,18 +197,24 @@ bool builtinMutates(const std::string &name) {
   const auto found = runtimeBuiltins.find(name);
   if (found == runtimeBuiltins.end())
     throw std::logic_error("Unknown builtin: " + name);
-  return found->second.mutates;
+  return found->second.definition.mutatesFirst;
 }
 
-Value evalBuiltin(const std::string &name, std::vector<Value> &args,
+Value evalBuiltin(const std::string &name, std::span<Value> args,
                   std::optional<ValueType> resultType) {
   const auto found = runtimeBuiltins.find(name);
   if (found == runtimeBuiltins.end())
     throw std::logic_error("Unknown builtin: " + name);
   if (args.size() != found->second.arity)
     throw std::logic_error("Wrong argument count for builtin: " + name);
+  return found->second.definition.eval(args, resultType);
+}
+
+namespace {
+template <RuntimeBuiltin op>
+Value evalNative(std::span<Value> args, std::optional<ValueType> resultType) {
   Value &first = args[0];
-  switch (found->second.op) {
+  switch (op) {
   case RuntimeBuiltin::Len:
     return sizeValue(containerSize(first));
   case RuntimeBuiltin::At:
@@ -298,7 +232,7 @@ Value evalBuiltin(const std::string &name, std::vector<Value> &args,
     if (first.type() != LIST_VALUE && first.type() != STRING_VALUE)
       throw std::logic_error("push/pop requires a list or string");
     const auto size = containerSize(first);
-    if (found->second.op == RuntimeBuiltin::Push)
+    if (op == RuntimeBuiltin::Push)
       return insertElement(first, sizeValue(size), args[1]);
     if (!size)
       throw std::out_of_range("Cannot pop an empty container");
@@ -310,8 +244,8 @@ Value evalBuiltin(const std::string &name, std::vector<Value> &args,
     requireTag(first, DICT_VALUE);
     List result;
     for (const auto &[key, value] : storage<Dict>(first)) {
-      if (found->second.op == RuntimeBuiltin::Keys) result.push_back(key);
-      else if (found->second.op == RuntimeBuiltin::Vals) result.push_back(value);
+      if (op == RuntimeBuiltin::Keys) result.push_back(key);
+      else if (op == RuntimeBuiltin::Vals) result.push_back(value);
       else result.push_back(Value::pair(key, value));
     }
     return Value::list(std::move(result));
@@ -358,4 +292,81 @@ Value evalBuiltin(const std::string &name, std::vector<Value> &args,
   }
   }
   throw std::logic_error("Unknown builtin operation");
+}
+
+} // namespace
+
+std::vector<Builtin> builtinSchemes(TypeStore &types) {
+  std::vector<Builtin> builtins;
+  auto add = [&](const char *name, const Type *type) {
+    builtins.push_back({name, types.generalizeAll(type), runtimeBuiltins.at(name).definition});
+  };
+  auto container = [&](const Type *key, const Type *value) {
+    return types.cont(key, value, types.freshVar(), types.freshVar());
+  };
+
+  // len : cont(K,V,D,S) -> int
+  add("len", types.funOf({container(types.freshVar(), types.freshVar())},
+                         types.intType()));
+  {
+    // at : cont(K,V,D,S) * K -> V
+    const Type *k = types.freshVar(), *v = types.freshVar();
+    add("at", types.funOf({container(k, v), k}, v));
+  }
+  {
+    // insert : cont(K,V,D,S) * K * V -> void
+    const Type *k = types.freshVar(), *v = types.freshVar();
+    add("insert", types.funOf({container(k, v), k, v}, types.voidType()));
+  }
+  {
+    // remove : cont(K,V,D,S) * K -> V
+    const Type *k = types.freshVar(), *v = types.freshVar();
+    add("remove", types.funOf({container(k, v), k}, v));
+  }
+  {
+    // push : cont(K,V,0,S) * V -> void
+    const Type *v = types.freshVar();
+    const Type *c =
+        types.cont(types.freshVar(), v, types.zero(), types.freshVar());
+    add("push", types.funOf({c, v}, types.voidType()));
+  }
+  {
+    // pop : cont(K,V,0,S) -> V
+    const Type *v = types.freshVar();
+    const Type *c =
+        types.cont(types.freshVar(), v, types.zero(), types.freshVar());
+    add("pop", types.funOf({c}, v));
+  }
+  {
+    // keys : Dict(K,V) -> List(K)
+    const Type *k = types.freshVar(), *v = types.freshVar();
+    add("keys", types.funOf({types.dictOf(k, v)}, types.listOf(k)));
+  }
+  {
+    // vals : Dict(K,V) -> List(V)
+    const Type *k = types.freshVar(), *v = types.freshVar();
+    add("vals", types.funOf({types.dictOf(k, v)}, types.listOf(v)));
+  }
+  {
+    // keyvals : Dict(K,V) -> List((K,V))
+    const Type *k = types.freshVar(), *v = types.freshVar();
+    add("keyvals",
+        types.funOf({types.dictOf(k, v)}, types.listOf(types.tupleOf(k, v))));
+  }
+  {
+    // concat : List(cont(K,V,D,S)) -> cont(K,V,D,S)
+    const Type *c = container(types.freshVar(), types.freshVar());
+    add("concat", types.funOf({types.listOf(c)}, c));
+  }
+  // sum : cont(K,int,D,0) -> int
+  add("sum", types.funOf({types.cont(types.freshVar(), types.intType(),
+                                     types.freshVar(), types.zero())},
+                         types.intType()));
+  // trim : String -> String
+  add("trim", types.funOf({types.stringType()}, types.stringType()));
+  // get : (A,B) * int -> R. checkGet connects R to the selected component.
+  add("get", types.funOf({types.tupleOf(types.freshVar(), types.freshVar()),
+                          types.intType()},
+                         types.freshVar()));
+  return builtins;
 }

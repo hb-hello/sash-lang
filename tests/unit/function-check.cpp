@@ -6,6 +6,7 @@
 #include <cassert>
 #include <initializer_list>
 #include <string>
+#include <type_traits>
 
 static ReturnStmt *returning(ExprNode *expr = nullptr) {
   return new ReturnStmt(expr, {});
@@ -134,7 +135,7 @@ static void checkStorageLayout() {
 static void checkAssignmentEval() {
   UndoLog log;
   CheckContext checkCtx(log);
-  EvalContext evalCtx(log);
+  EvalContext evalCtx;
   auto assignment = [&](std::ptrdiff_t offset, Literal literal) {
     auto *bindings = checkCtx.bindings().make();
     bindings->insert(Offset{offset});
@@ -153,14 +154,12 @@ static void checkAssignmentEval() {
   assert(evalCtx.globals()[0] == Value::string("original"));
   log.commit();
   replacement->eval(evalCtx);
-  replacement->eval(evalCtx); // Multiple writes unwind in reverse order.
+  replacement->eval(evalCtx); // Repeated writes do not add undo actions.
   assert(evalCtx.globals()[0] == Value::string("replacement"));
-  later->eval(evalCtx); // Growth must not invalidate the earlier undo action.
+  later->eval(evalCtx); // Global storage can grow without journaling.
   assert(evalCtx.globals().size() == 65);
   assert(evalCtx.globals()[64] == Value::integer(42));
-  log.rollback();
-  assert(evalCtx.globals().size() == 1);
-  assert(evalCtx.globals()[0] == Value::string("original"));
+  assert(log.empty()); // Only evaluateProgram establishes a snapshot.
 
   {
     AR caller(1), callee(1);
@@ -191,7 +190,7 @@ static void checkAssignmentEval() {
     assert(false);
   } catch (const runtime_error &) {
     assert(log.empty());
-    assert(evalCtx.globals()[0] == Value::string("original"));
+    assert(evalCtx.globals()[0] == Value::string("replacement"));
   }
 }
 
@@ -328,7 +327,87 @@ static void checkAggregateEval() {
   }
 }
 
+static void checkVariableEval() {
+  CheckContext checkCtx;
+  EvalContext evalCtx;
+  AssignStmt initial(new VarExpr("x", {}), new ValueExpr(Literal(2L), {}), {});
+  initial.check(checkCtx);
+  initial.eval(evalCtx);
+  VarExpr read("x", {});
+  read.check(checkCtx);
+  assert(read.eval(evalCtx) == Value::integer(2));
+  AssignStmt increment(new VarExpr("x", {}),
+      new OpExpr(OpExpr::PLUS, new VarExpr("x", {}),
+                 new ValueExpr(Literal(1L), {}), {}), {});
+  increment.check(checkCtx);
+  increment.eval(evalCtx);
+  assert(read.eval(evalCtx) == Value::integer(3));
+  checkCtx.undoLog().commit();
+
+  auto fn = makeFunction("f", {"p"}, returning(new VarExpr("p", {})));
+  check(checkCtx, *fn);
+  VarExpr local("p", {});
+  local.bind(checkCtx, fn->param(0)->bindings());
+  checkCtx.undoLog().commit();
+  static_assert(!std::is_copy_constructible_v<EvalContext::CallGuard>);
+  static_assert(!std::is_move_constructible_v<EvalContext::CallGuard>);
+  Value retained;
+  {
+    AR callerFrame(1);
+    assert(evalCtx.callStack().empty());
+    EvalContext::CallGuard caller(evalCtx, callerFrame);
+    caller.frame().vals[0] = Value::string("caller");
+    {
+      AR calleeFrame(1);
+      calleeFrame.vals[0] = Value::string("callee");
+      assert(evalCtx.callStack().back() == &callerFrame);
+      EvalContext::CallGuard callee(evalCtx, calleeFrame);
+      retained = local.eval(evalCtx);
+      assert(read.eval(evalCtx) == Value::integer(3)); // Global inside a call.
+    }
+    assert(retained == Value::string("callee")); // Outlives its AR.
+    assert(local.eval(evalCtx) == Value::string("caller"));
+    try {
+      AR calleeFrame(1), emptyFrame(0);
+      EvalContext::CallGuard callee(evalCtx, calleeFrame);
+      EvalContext::CallGuard empty(evalCtx, emptyFrame);
+      throw runtime_error("unwind calls");
+    } catch (const runtime_error &) {}
+    assert(evalCtx.callStack().size() == 1);
+    assert(evalCtx.callStack().back() == &caller.frame());
+    assert(local.eval(evalCtx) == Value::string("caller"));
+  }
+  assert(evalCtx.callStack().empty());
+
+  auto zero = makeFunction("zero", {}, returning(new ValueExpr(Literal(0L), {})));
+  check(checkCtx, *zero);
+  VarExpr call("zero", {});
+  call.check(checkCtx);
+  checkCtx.undoLog().commit();
+  assert(call.eval(evalCtx) == Value::integer(0));
+  assert(evalCtx.callStack().empty());
+}
+
 int main() {
+  {
+    EvalContext ctx;
+    ShellWordExpr word("a shell word", {});
+    assert(word.eval(ctx) == Value::string("a shell word"));
+    struct StatusCmd : CmdNode {
+      int status;
+      int &calls;
+      StatusCmd(int status, int &calls) : CmdNode({}), status(status), calls(calls) {}
+      int eval(EvalContext &) const override { ++calls; return status; }
+      void print(ostream &, int) const override {}
+    };
+    for (int status : {0, 1, 127}) {
+      int calls = 0;
+      CmdCondExpr condition(new StatusCmd(status, calls), {});
+      assert(condition.eval(ctx) == Value::boolean(status == 0));
+      assert(calls == 1);
+    }
+  }
+  checkVariableEval();
   checkAggregateEval();
   checkOperatorEval();
   checkAssignmentEval();
