@@ -75,6 +75,8 @@ Bindings *declare(CheckContext &ctx, const string &name, NameKind kind,
   Bindings *bindings = ctx.bindings().make();
   bindings->insert(kind);
   bindings->insert(scheme);
+  if (kind == NameKind::VARIABLE)
+    bindings->insert(Offset{ctx.allocateOffset()});
   bindings->insert(node ? node->loc() : SrcLoc("<builtin>"));
   if (node)
     bindings->insert<ProgramElem *>(node);
@@ -577,6 +579,7 @@ Flow FunDefStmt::check(CheckContext &ctx) {
 
     // 4. Open the body scope and declare its parameters.
     ScopeStack::Guard scope(scopes, ScopeKind::DEFINITION, function);
+    CheckContext::FrameGuard frame(ctx);
     for (unsigned i = 0; i < arity(); ++i) {
       Param *parameter = param(i);
       checkNotReadOnly(ctx, parameter->name(), parameter->loc());
@@ -593,6 +596,7 @@ Flow FunDefStmt::check(CheckContext &ctx) {
     if (body()->check(ctx) == Flow::FallsThrough)
       error(loc(), "not every path through function '" + name() +
                        "' ends with a return");
+    function->insert(FrameSize{frame.size()});
   }
 
   // 6. Generalize at the enclosing level, after both guards have exited.
@@ -618,6 +622,7 @@ Flow CmdDefStmt::check(CheckContext &ctx) {
 
   // 3. Open the body scope and bind the named String parameters.
   ScopeStack::Guard scope(scopes, ScopeKind::DEFINITION, command);
+  CheckContext::FrameGuard frame(ctx);
   for (unsigned i = 0; i < arity(); ++i) {
     Param *parameter = param(i);
     // A named argv deliberately overrides the implicit command argument
@@ -644,6 +649,7 @@ Flow CmdDefStmt::check(CheckContext &ctx) {
 
   // 5. Check the body. Reaching its end is allowed for commands.
   body()->check(ctx);
+  command->insert(FrameSize{frame.size()});
   return Flow::FallsThrough;
 }
 

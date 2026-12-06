@@ -183,6 +183,7 @@ public:
   }
 
   const Type *check(CheckContext &) override;
+  Value eval(EvalContext &) const override;
   void print(ostream &out, int indent = 0) const override;
 };
 
@@ -327,6 +328,7 @@ public:
 
   void add(StmtNode *stmt) { stmts_.emplace_back(stmt); }
   Flow check(CheckContext &) override;
+  void eval(EvalContext &) const override;
   void print(ostream &out, int indent = 0) const override;
 };
 
@@ -344,6 +346,7 @@ public:
   const ExprNode *value() const { return value_.get(); }
   ExprNode *value() { return value_.get(); }
   Flow check(CheckContext &) override;
+  void eval(EvalContext &) const override;
   void print(ostream &out, int indent = 0) const override;
 };
 

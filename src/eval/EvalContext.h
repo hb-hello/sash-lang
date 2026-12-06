@@ -1,7 +1,10 @@
 #ifndef SASH_EVAL_CONTEXT_H
 #define SASH_EVAL_CONTEXT_H
 
+#include "AR.h"
 #include "UndoLog.h"
+
+#include <vector>
 
 /*
  * State threaded through eval: the values of variables (a global frame and
@@ -13,10 +16,17 @@
 class EvalContext {
 private:
   UndoLog &undo_;
+  std::vector<Value> globals_;
+  // Non-owning, oldest call first. Pop each pointer before its AR dies.
+  std::vector<AR *> callStack_;
 
 public:
   explicit EvalContext(UndoLog &undo = ::undoLog()) : undo_(undo) {}
   UndoLog &undoLog() { return undo_; }
+  std::vector<Value> &globals() { return globals_; }
+  const std::vector<Value> &globals() const { return globals_; }
+  std::vector<AR *> &callStack() { return callStack_; }
+  const std::vector<AR *> &callStack() const { return callStack_; }
   EvalContext(const EvalContext &) = delete;
   EvalContext &operator=(const EvalContext &) = delete;
 };

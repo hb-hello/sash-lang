@@ -1,6 +1,7 @@
 #include "Ast.h"
 #include "Attributes.h"
 #include "CheckContext.h"
+#include "EvalContext.h"
 
 #include <cassert>
 #include <initializer_list>
@@ -67,7 +68,212 @@ static void fails(CheckContext &ctx, DefStmt &fn, const string &message) {
     assert(fn.param(i)->bindings() == nullptr);
 }
 
+static void checkStorageLayout() {
+  CheckContext ctx;
+  auto assign = [](const string &name) {
+    return new AssignStmt(new VarExpr(name, {}),
+                          new ValueExpr(Literal(1L), {}), SrcLoc{});
+  };
+  auto global = unique_ptr<CompoundStmt>(block(assign("global")));
+  global->check(ctx);
+  ctx.undoLog().commit();
+  auto *globalBinding = ctx.scopes().lookup(ctx.symbols().find("global"));
+  assert(globalBinding->get<Offset>()->offset == 0);
+
+  auto *local = new VarExpr("local", {});
+  auto *branch = new VarExpr("branch", {});
+  auto *loop = new VarExpr("loop", {});
+  auto *localUse = new VarExpr("local", {});
+  auto inner = makeFunction("inner", {"a", "b"}, returning(new VarExpr("a", {})));
+  auto *innerNode = inner.get();
+  auto *body = block(new AssignStmt(local, new ValueExpr(Literal(1L), {}), {}));
+  body->add(inner.release());
+  body->add(new IfStmt(new ValueExpr(Literal(true), {}),
+      block(new AssignStmt(branch, new ValueExpr(Literal(1L), {}), {})), nullptr, {}));
+  body->add(new WhileStmt(new ValueExpr(Literal(false), {}),
+      block(new AssignStmt(loop, new ValueExpr(Literal(1L), {}), {})), {}));
+  body->add(assign("local")); // Reassignment does not allocate another slot.
+  body->add(assign("global")); // Neither does writing a visible global.
+  body->add(returning(localUse));
+  auto outer = makeFunction("outer", {"p"}, body);
+  check(ctx, *outer);
+  assert(outer->bindings()->get<FrameSize>()->size == 4);
+  assert(outer->param(0)->bindings()->get<Offset>()->offset == -1);
+  assert(local->bindings()->get<Offset>()->offset == -2);
+  assert(branch->bindings()->get<Offset>()->offset == -3);
+  assert(loop->bindings()->get<Offset>()->offset == -4);
+  assert(localUse->bindings() == local->bindings());
+  assert(innerNode->bindings()->get<FrameSize>()->size == 2);
+  assert(innerNode->param(0)->bindings()->get<Offset>()->offset == -1);
+  assert(ctx.globalSlotCount() == 1);
+
+  auto command = makeCommand("command", {"p"});
+  check(ctx, *command);
+  assert(command->bindings()->get<FrameSize>()->size == 2);
+  assert(command->argv()->bindings()->get<Offset>()->offset == -2);
+  auto named = makeCommand("named", {"argv"});
+  check(ctx, *named);
+  assert(named->bindings()->get<FrameSize>()->size == 1);
+
+  auto brokenInner = makeFunction("brokenInner", {"q"}, nullptr);
+  auto broken = makeFunction("broken", {"p"}, brokenInner.release());
+  fails(ctx, *broken, "not every path");
+  // Unwinding nested frames restores global allocation; rollback reuses it.
+  auto pending = unique_ptr<CompoundStmt>(block(assign("pending")));
+  pending->check(ctx);
+  assert(ctx.globalSlotCount() == 2);
+  assert(ctx.scopes().lookup(ctx.symbols().find("pending"))->get<Offset>()->offset == 1);
+  ctx.undoLog().rollback();
+  assert(ctx.globalSlotCount() == 1);
+  auto later = unique_ptr<CompoundStmt>(block(assign("later")));
+  later->check(ctx);
+  assert(ctx.scopes().lookup(ctx.symbols().find("later"))->get<Offset>()->offset == 1);
+  ctx.undoLog().commit();
+}
+
+static void checkAssignmentEval() {
+  UndoLog log;
+  CheckContext checkCtx(log);
+  EvalContext evalCtx(log);
+  auto assignment = [&](std::ptrdiff_t offset, Literal literal) {
+    auto *bindings = checkCtx.bindings().make();
+    bindings->insert(Offset{offset});
+    auto *target = new VarExpr("target", {});
+    target->bind(checkCtx, bindings);
+    return make_unique<AssignStmt>(target, new ValueExpr(literal, SrcLoc{}), SrcLoc{});
+  };
+  auto first = assignment(0, Literal(string("original")));
+  auto replacement = assignment(0, Literal(string("replacement")));
+  auto later = assignment(64, Literal(42L));
+  auto local = assignment(-1, Literal(string("local")));
+  log.commit();
+
+  first->eval(evalCtx);
+  assert(evalCtx.globals().size() == 1);
+  assert(evalCtx.globals()[0] == Value::string("original"));
+  log.commit();
+  replacement->eval(evalCtx);
+  replacement->eval(evalCtx); // Multiple writes unwind in reverse order.
+  assert(evalCtx.globals()[0] == Value::string("replacement"));
+  later->eval(evalCtx); // Growth must not invalidate the earlier undo action.
+  assert(evalCtx.globals().size() == 65);
+  assert(evalCtx.globals()[64] == Value::integer(42));
+  log.rollback();
+  assert(evalCtx.globals().size() == 1);
+  assert(evalCtx.globals()[0] == Value::string("original"));
+
+  {
+    AR caller(1), callee(1);
+    caller.vals[0] = Value::integer(7);
+    evalCtx.callStack().push_back(&caller);
+    evalCtx.callStack().push_back(&callee);
+    local->eval(evalCtx);
+    assert(callee.vals[0] == Value::string("local"));
+    assert(caller.vals[0] == Value::integer(7));
+    assert(log.empty()); // No undo actions may outlive these records.
+    evalCtx.callStack().pop_back();
+    evalCtx.callStack().pop_back();
+  }
+  log.rollback();
+
+  struct FailingValue : ValueExpr {
+    FailingValue() : ValueExpr(Literal(0L), {}) {}
+    Value eval(EvalContext &) const override {
+      throw runtime_error("RHS failed");
+    }
+  };
+  auto *target = new VarExpr("target", {});
+  target->bind(checkCtx, first->target()->bindings());
+  AssignStmt failing(target, new FailingValue, {});
+  log.commit();
+  try {
+    failing.eval(evalCtx);
+    assert(false);
+  } catch (const runtime_error &) {
+    assert(log.empty());
+    assert(evalCtx.globals()[0] == Value::string("original"));
+  }
+}
+
+static void checkOperatorEval() {
+  EvalContext ctx;
+  auto integer = [](long n) { return new ValueExpr(Literal(n), SrcLoc{}); };
+  auto boolean = [](bool b) { return new ValueExpr(Literal(b), SrcLoc{}); };
+  struct Case { OpExpr::OpCode op; Value expected; };
+  for (const auto &test : {
+      Case{OpExpr::MULT, Value::integer(21)},
+      Case{OpExpr::DIV, Value::integer(2)},
+      Case{OpExpr::MOD, Value::integer(1)},
+      Case{OpExpr::PLUS, Value::integer(10)},
+      Case{OpExpr::MINUS, Value::integer(4)},
+      Case{OpExpr::EQ, Value::boolean(false)},
+      Case{OpExpr::NE, Value::boolean(true)},
+      Case{OpExpr::LT, Value::boolean(false)},
+      Case{OpExpr::LE, Value::boolean(false)},
+      Case{OpExpr::GT, Value::boolean(true)},
+      Case{OpExpr::GE, Value::boolean(true)}}) {
+    OpExpr expr(test.op, integer(7), integer(3), {});
+    assert(expr.eval(ctx) == test.expected);
+  }
+  OpExpr concat(OpExpr::CONCAT, new ValueExpr(Literal(string("a")), {}),
+                new ValueExpr(Literal(string("b")), {}), {});
+  assert(concat.eval(ctx) == Value::string("ab"));
+  OpExpr neg(OpExpr::NEG, integer(-7), {});
+  assert(neg.eval(ctx) == Value::integer(7));
+  OpExpr nested(OpExpr::PLUS, new OpExpr(OpExpr::NEG, integer(7), {}),
+                new OpExpr(OpExpr::MULT, integer(2), integer(3), {}), {});
+  assert(nested.eval(ctx) == Value::integer(-1));
+  for (bool b : {false, true}) {
+    OpExpr invert(OpExpr::NOT, boolean(b), {});
+    assert(invert.eval(ctx) == Value::boolean(!b));
+  }
+  OpExpr overflow(OpExpr::NEG, integer(-(long{1} << 60)), {});
+  try {
+    overflow.eval(ctx);
+    assert(false);
+  } catch (const std::out_of_range &) {}
+
+  // Verify sequencing at the AST boundary, not just inside ValueOps.
+  struct Observed : ValueExpr {
+    vector<int> &order;
+    int id;
+    Observed(vector<int> &order, int id)
+        : ValueExpr(Literal(1L), {}), order(order), id(id) {}
+    Value eval(EvalContext &ctx) const override {
+      order.push_back(id);
+      return ValueExpr::eval(ctx);
+    }
+  };
+  vector<int> order;
+  OpExpr observed(OpExpr::PLUS, new Observed(order, 1), new Observed(order, 2), {});
+  assert(observed.eval(ctx) == Value::integer(2));
+  assert((order == vector<int>{1, 2}));
+
+  // A real throwing subtree must be skipped only on short-circuit paths.
+  for (auto op : {OpExpr::AND, OpExpr::OR}) {
+    for (bool lhs : {false, true}) {
+      OpExpr expr(op, boolean(lhs), new OpExpr(OpExpr::EQ,
+          new OpExpr(OpExpr::DIV, integer(1), integer(0), {}), integer(0), {}), {});
+      const bool skip = op == OpExpr::AND ? !lhs : lhs;
+      try {
+        Value result = expr.eval(ctx);
+        assert(skip && result == Value::boolean(lhs));
+      } catch (const std::domain_error &) {
+        assert(!skip);
+      }
+      for (bool rhs : {false, true}) {
+        OpExpr logical(op, boolean(lhs), boolean(rhs), {});
+        assert(logical.eval(ctx) ==
+               Value::boolean(op == OpExpr::AND ? lhs && rhs : lhs || rhs));
+      }
+    }
+  }
+}
+
 int main() {
+  checkOperatorEval();
+  checkAssignmentEval();
+  checkStorageLayout();
   CheckContext ctx;
   auto *use = new VarExpr("x", {});
   auto id = makeFunction("id", {"x"}, returning(use));
@@ -442,6 +648,17 @@ int main() {
   ::undoLog().rollback();
   assert(runtimeValue == 0 && ::undoLog().empty());
   assert(!checkContext().scopes().lookup(pendingName));
+
+  // A checked program can now execute a literal arithmetic assignment.
+  auto *sumTarget = new VarExpr("evaluatedSum", {});
+  auto sumProgram = unique_ptr<CompoundStmt>(block(new AssignStmt(sumTarget,
+      new OpExpr(OpExpr::PLUS, new ValueExpr(Literal(1L), {}),
+                 new ValueExpr(Literal(1L), {}), {}), {})));
+  checkProgram(sumProgram.get());
+  const auto sumSlot = sumTarget->bindings()->get<Offset>()->offset;
+  assert(evaluateProgram(sumProgram.get()) == 0);
+  assert(evalContext().globals().at(sumSlot) == Value::integer(2));
+  assert(::undoLog().empty());
 
   ctx.undoLog().commit();
 }

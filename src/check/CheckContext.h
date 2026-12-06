@@ -7,6 +7,9 @@
 #include "Type.h"
 #include "UndoLog.h"
 
+#include <cstddef>
+#include <vector>
+
 class CompoundStmt;
 
 /*
@@ -23,6 +26,8 @@ class CompoundStmt;
  *   bindings()  the attribute collections that declarations attach to.
  *   scopes()    the scope stack: GLOBAL, then whatever the check of a
  *               definition or block opens on top of it.
+ *   FrameGuard  pushes a temporary slot counter for a function or command.
+ *               allocateOffset() uses its top, or persistent global slots.
  *
  * The checked AST keeps pointers into these stores, and the evaluator reads
  * them through the AST, never through this object. So a context must outlive
@@ -39,6 +44,8 @@ private:
   TypeStore types_{undo_};
   BindingsStore bindings_{undo_};
   ScopeStack scopes_{undo_};
+  std::size_t globalSlotCount_ = 0;
+  std::vector<std::size_t> localSlotCounts_;
 
 public:
   // Opens GLOBAL, the scope every program is checked in.
@@ -55,6 +62,23 @@ public:
   BindingsStore &bindings() { return bindings_; }
   ScopeStack &scopes() { return scopes_; }
   const ScopeStack &scopes() const { return scopes_; }
+
+  // Global allocation persists across inputs and is journaled. Definition
+  // counters are temporary; blocks and loops share the top counter.
+  std::ptrdiff_t allocateOffset();
+  std::size_t globalSlotCount() const { return globalSlotCount_; }
+
+  class FrameGuard {
+    CheckContext &ctx_;
+
+  public:
+    explicit FrameGuard(CheckContext &ctx);
+    ~FrameGuard();
+    FrameGuard(const FrameGuard &) = delete;
+    FrameGuard &operator=(const FrameGuard &) = delete;
+    // Read while this frame is on top (nested definitions have returned).
+    std::size_t size() const;
+  };
 };
 
 // The context every program in this process is checked in. It is created

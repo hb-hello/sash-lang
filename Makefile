@@ -48,13 +48,14 @@ test: $(BUILD)/sashcheck
 
 # Each unit test supplies main(); list its implementation dependencies here.
 $(BUILD)/tests/unit/values: src/common/Value.C
+$(BUILD)/tests/unit/value-ops: src/common/Value.C src/common/ValueOps.C
 $(BUILD)/tests/unit/undo-log: src/common/UndoLog.C
 $(BUILD)/tests/unit/bindings: src/common/UndoLog.C
 $(BUILD)/tests/unit/scopes: src/common/UndoLog.C
 $(BUILD)/tests/unit/types: src/common/UndoLog.C src/check/Type.C
 $(BUILD)/tests/unit/function-check: src/common/UndoLog.C src/check/Literal.C \
   src/syntax/Ast.C src/check/Check.C src/check/CheckContext.C src/check/Type.C \
-  src/common/Builtins.C src/eval/Eval.C src/common/Value.C
+  src/common/Builtins.C src/eval/Eval.C src/common/Value.C src/common/ValueOps.C
 
 $(BUILD)/tests/unit/%: tests/unit/%.cpp $(HEADERS) | $(BUILD)/tests/unit
 	$(CXX) $(CXXFLAGS) $(CPPFLAGS) -UNDEBUG -o $@ $(filter %.cpp %.C,$^)
