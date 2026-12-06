@@ -26,14 +26,14 @@ using namespace std;
  * An insertion into a table with both a map and an order vector must undo
  * both structures. Log allocation ownership before publishing references.
  *
- * A checker opens one Transaction for a complete input and commits only
- * after all checking succeeds. An exception leaves the guard uncommitted,
- * so its destructor rolls back. Evaluation happens after commit; external
- * effects such as commands and file writes are outside this mechanism.
+ * One transaction is always open. commit() discards its actions; rollback()
+ * executes them in reverse. Both leave a fresh empty journal. There are no
+ * nested transactions or automatic scope-exit rollbacks. Destruction discards
+ * pending actions without executing them: targets may already be destroyed.
+ * Callers explicitly finish work at phase boundaries, after local guards
+ * unwind and before undo targets disappear. External effects are not undone.
  *
  * Lifetime rules:
- * - The log outlives its Transaction guard. Only one transaction may be
- *   active on a log at a time; nested transactions are not supported.
  * - Undo targets must remain alive, at stable addresses, until their undo
  *   actions execute or are discarded. Capturing references to elements of
  *   a growing vector is unsafe; heap objects owned by unique_ptrs are stable.
@@ -50,20 +50,25 @@ using namespace std;
 class UndoLog {
 private:
   vector<function<void()>> actions_;
-  bool active_ = false;
+  bool settling_ = false;
 
-  // Invoke and remove all actions, newest first.
-  void undoAll() noexcept;
+  // Reentrant recording/commit/rollback during settlement is a programming
+  // error, rejected even in release builds. Single-threaded use only.
+  void requireReady() const noexcept;
 
 public:
   UndoLog() = default;
   UndoLog(const UndoLog &) = delete;
   UndoLog &operator=(const UndoLog &) = delete;
 
-  bool active() const { return active_; }
+  bool empty() const noexcept { return actions_.empty(); }
 
-  // Register an inverse BEFORE changing state. Requires an active
-  // transaction. If storing the action throws, no mutation has happened.
+  // Call only at a boundary, with no journaled mutation in progress.
+  void commit() noexcept;
+  void rollback() noexcept;
+
+  // Register an inverse BEFORE changing state. No commit or rollback may
+  // be in progress. If storing the action throws, no mutation has happened.
   //
   // If the subsequent operation can fail, the inverse must also be safe
   // for that failure state. For example, an append's inverse can capture
@@ -74,8 +79,8 @@ public:
   // Observe the actual storage being modified, without extending its
   // lifetime. The action receives the live target at rollback, or is
   // skipped if it has expired. Other captured references must still obey
-  // the ordinary lifetime contract. Requires an active transaction, just
-  // like record(action); commit discards the callback without invoking it.
+  // the ordinary lifetime contract. Commit discards the callback without
+  // invoking it.
   template <class T, class Action>
   void record(weak_ptr<T> target, Action action) {
     static_assert(is_nothrow_invocable_v<Action &, T &>,
@@ -87,7 +92,6 @@ public:
   }
 
   // Save the field's old value, register its inverse, then replace it.
-  // Outside a transaction, simply assign without recording anything.
   // The field's address must remain stable. T must be copy-constructible
   // for saving the old value, and nothrow swappable for restoration.
   // Prepare the replacement and undo record before modifying the field,
@@ -95,12 +99,11 @@ public:
   template <class T> void assign(T &field, type_identity_t<T> value) {
     static_assert(is_copy_constructible_v<T>);
     static_assert(is_nothrow_swappable_v<T>);
-    if (active()) {
-      record([&field, old = T(field)]() mutable noexcept {
-        using std::swap;
-        swap(field, old);
-      });
-    }
+    requireReady();
+    record([&field, old = T(field)]() mutable noexcept {
+      using std::swap;
+      swap(field, old);
+    });
     using std::swap;
     swap(field, value);
   }
@@ -113,10 +116,6 @@ public:
   template <class T> void append(vector<T> &values, type_identity_t<T> value) {
     static_assert(is_nothrow_move_constructible_v<T> || is_copy_constructible_v<T>);
     static_assert(is_nothrow_destructible_v<T>);
-    if (!active()) {
-      values.push_back(move(value));
-      return;
-    }
     record([&values]() noexcept { values.pop_back(); });
     try {
       values.push_back(move(value));
@@ -134,10 +133,9 @@ public:
   template <class Key, class Value, class Hash, class Equal, class Alloc>
   bool insert(unordered_map<Key, Value, Hash, Equal, Alloc> &values,
               type_identity_t<Key> key, type_identity_t<Value> value) {
+    requireReady();
     if (values.find(key) != values.end())
       return false;
-    if (!active())
-      return values.try_emplace(move(key), move(value)).second;
     record([&values, key]() noexcept { values.erase(key); });
     try {
       bool inserted = values.try_emplace(move(key), move(value)).second;
@@ -156,10 +154,9 @@ public:
   template <class Key, class Hash, class Equal, class Alloc>
   bool insert(unordered_set<Key, Hash, Equal, Alloc> &values,
               type_identity_t<Key> key) {
+    requireReady();
     if (values.find(key) != values.end())
       return false;
-    if (!active())
-      return values.insert(move(key)).second;
     record([&values, key]() noexcept { values.erase(key); });
     try {
       bool inserted = values.insert(move(key)).second;
@@ -171,32 +168,10 @@ public:
       throw;
     }
   }
-
-  class Transaction {
-  private:
-    UndoLog &log_;
-    bool finished_ = false;
-
-  public:
-    // Begin a transaction on an idle log with no pending actions. Assert
-    // if a transaction is already active. The log can be reused after
-    // commit or rollback.
-    explicit Transaction(UndoLog &log);
-
-    // Roll back if still open. Must not throw, including during unwinding.
-    ~Transaction() noexcept;
-
-    Transaction(const Transaction &) = delete;
-    Transaction &operator=(const Transaction &) = delete;
-
-    // Discard all records without executing them and mark the log idle.
-    // Calling commit or rollback on a closed guard is a programming error.
-    void commit() noexcept;
-
-    // Undo all records in reverse order, then mark the log idle and close
-    // this guard. Keep the log active until all undo actions have finished.
-    void rollback() noexcept;
-  };
 };
+
+// Shared journal for the process's checking and evaluation entry points.
+// Local logs remain available for isolated contexts and tests.
+UndoLog &undoLog();
 
 #endif

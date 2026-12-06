@@ -1,9 +1,9 @@
 #ifndef AST_H
 #define AST_H
 
+#include "Literal.h"
 #include "ProgramElem.h"
 #include "Value.h"
-#include "Literal.h"
 
 #include <memory>
 #include <stdexcept>
@@ -112,6 +112,7 @@ public:
 
   const Literal &value() const { return value_; }
   const Type *check(CheckContext &) override;
+  Value eval(EvalContext &) const override;
   void print(ostream &out, int indent = 0) const override;
 };
 

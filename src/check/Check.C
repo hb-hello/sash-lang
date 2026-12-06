@@ -14,7 +14,7 @@
 namespace {
 
 // Reports a check error at loc. Checking stops at the first one: the throw
-// unwinds every Guard, checkProgram's transaction rolls the input back, and
+// unwinds every Guard, checkProgram rolls the journal back, and
 // the driver prints what(). Same "line:column: message" form as yyerror.
 [[noreturn]] void error(const SrcLoc &loc, const string &message) {
   throw runtime_error(to_string(loc.line) + ":" + to_string(loc.column) + ": " +
@@ -258,14 +258,24 @@ const Type *checkFunctionCall(CheckContext &ctx, const string &name,
 void checkProgram(CompoundStmt *program) {
   static CheckContext &ctx = []() -> CheckContext & {
     CheckContext &context = checkContext();
-    UndoLog::Transaction transaction(context.undoLog());
-    declareBuiltins(context);
-    transaction.commit();
+    try {
+      declareBuiltins(context);
+    } catch (...) {
+      context.undoLog().rollback();
+      throw;
+    }
+    context.undoLog().commit();
     return context;
   }();
-  UndoLog::Transaction transaction(ctx.undoLog());
-  program->check(ctx);
-  transaction.commit();
+  try {
+    if (!program)
+      throw invalid_argument("Cannot check a null program");
+    program->check(ctx);
+  } catch (...) {
+    ctx.undoLog().rollback();
+    throw;
+  }
+  // Evaluation commits the same journal. Check-only callers settle it.
 }
 
 // ---------------------------------------------------------------------------

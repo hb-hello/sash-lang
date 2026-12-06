@@ -14,7 +14,7 @@ class CompoundStmt;
  * A plain owner: it holds no checking rules of its own. Those live in Check.C
  * and work on the stores through the accessors below.
  *
- *   undoLog()   the journal. checkProgram runs each input in a transaction,
+ *   undoLog()   the journal. Checking and evaluation share one transaction,
  *               so a check error undoes everything that input added: type
  *               variable bindings, declarations, and attributes.
  *   symbols()   interned names. Not journaled: interning a name declares
@@ -28,12 +28,13 @@ class CompoundStmt;
  * them through the AST, never through this object. So a context must outlive
  * every program checked in it; checkContext() keeps one for the process.
  *
- * Member order matters. undo_ is declared first so it is destroyed last,
- * after every store that records undo actions in it.
+ * localUndo_ outlives the stores. A supplied shared log must also outlive
+ * the context. Settle pending changes before destroying the context.
  */
 class CheckContext {
 private:
-  UndoLog undo_;
+  UndoLog localUndo_;
+  UndoLog &undo_;
   SymbolStore symbols_;
   TypeStore types_{undo_};
   BindingsStore bindings_{undo_};
@@ -42,6 +43,7 @@ private:
 public:
   // Opens GLOBAL, the scope every program is checked in.
   CheckContext();
+  explicit CheckContext(UndoLog &undo);
   CheckContext(const CheckContext &) = delete;
   CheckContext &operator=(const CheckContext &) = delete;
 
@@ -62,7 +64,8 @@ CheckContext &checkContext();
 
 // Checks program in checkContext(), against everything checked before it.
 // On a check error, the input's changes are undone and the error propagates
-// to the driver, which prints it.
+// to the driver, which prints it. Success leaves changes pending for
+// evaluation; check-only callers must explicitly commit or roll back.
 void checkProgram(CompoundStmt *program);
 
 #endif

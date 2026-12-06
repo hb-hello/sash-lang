@@ -171,16 +171,19 @@ pair<string, string> typeStrings(const Type *first, const Type *second) {
 // Construction
 
 TypeStore::TypeStore(UndoLog &undo) : undo_(undo) {
-  assert(!undo_.active());
-  // Make the five shared constants with make(): int_, bool_, void_, zero_
-  // and one_. Every later use returns these same objects, so two INT types
-  // are always the same pointer.
-
-  int_ = make(Type::INT, {});
-  bool_ = make(Type::BOOL, {});
-  void_ = make(Type::VOID, {});
-  zero_ = make(Type::ZERO, {});
-  one_ = make(Type::ONE, {});
+  // Permanent store-owned constants: construction must not add undo actions
+  // targeting a partially constructed store, or commit another user's work.
+  auto constant = [this](Type::Kind kind) {
+    auto owned = unique_ptr<Type>(new Type(kind));
+    const Type *result = owned.get();
+    types_.push_back(move(owned));
+    return result;
+  };
+  int_ = constant(Type::INT);
+  bool_ = constant(Type::BOOL);
+  void_ = constant(Type::VOID);
+  zero_ = constant(Type::ZERO);
+  one_ = constant(Type::ONE);
 }
 
 const Type *TypeStore::make(Type::Kind kind, vector<const Type *> args, int id,

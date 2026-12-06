@@ -40,7 +40,7 @@ int main() {
   assert(inner->insert(Number{2})); // scope exit did not destroy bindings
 
   try {
-    UndoLog::Transaction transaction(log);
+    log.commit();
     Bindings *added = bindings.make();
     assert(scopes.insert(y, added));
     // Force stack reallocations with pending undo records. Later scopes
@@ -57,27 +57,28 @@ int main() {
     }
     throw std::runtime_error("check failed");
   } catch (const std::runtime_error &) {
+    log.rollback();
   }
   assert(scopes.depth() == 1);
   assert(scopes.lookup(y) == nullptr && scopes.lookup(x) == outer);
 
   {
-    UndoLog::Transaction transaction(log);
+    log.commit();
     assert(!scopes.insert(x, inner));
-    transaction.rollback();
+    log.rollback();
   }
   assert(scopes.lookup(x) == outer);
 
   Bindings *committed;
   {
-    UndoLog::Transaction transaction(log);
+    log.commit();
     committed = bindings.make();
     assert(scopes.insert(y, committed));
-    transaction.commit();
+    log.commit();
   }
   assert(scopes.lookup(y) == committed);
   {
-    UndoLog::Transaction transaction(log);
+    log.commit();
     assert(scopes.replace(x, inner));
     assert(scopes.replace(x, committed));
     assert(scopes.lookup(x) == committed);
@@ -87,12 +88,13 @@ int main() {
       assert(scopes.insert(x, outer));
       assert(scopes.replace(x, inner)); // scope exits before rollback
     }
+    log.rollback();
   }
   assert(scopes.lookup(x) == outer);
   {
-    UndoLog::Transaction transaction(log);
+    log.commit();
     assert(scopes.replace(x, inner));
-    transaction.commit();
+    log.commit();
   }
   assert(scopes.lookup(x) == inner);
   scopes.exit();
@@ -103,23 +105,24 @@ int main() {
   {
     SymTab table(log);
     assert(table.insert(x, outer));
-    UndoLog::Transaction transaction(log);
+    log.commit();
     assert(!table.insert(x, inner));
     assert(table.replace(x, inner));
     assert(table.insert(y, inner));
     SymTab moved(std::move(table));
-    transaction.rollback();
+    log.rollback();
     assert(moved.lookup(x) == outer && moved.lookup(y) == nullptr);
   }
 
   // The whole stack can disappear before rollback; no callbacks borrow it.
   {
-    UndoLog::Transaction transaction(log);
+    log.commit();
     {
       ScopeStack temporary(log);
       temporary.enter(ScopeKind::GLOBAL);
       assert(temporary.insert(x, outer));
     }
-    transaction.rollback();
+    log.rollback();
   }
+  log.commit();
 }

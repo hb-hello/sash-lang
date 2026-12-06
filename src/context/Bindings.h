@@ -74,11 +74,11 @@ private:
 // Only this store constructs and destroys them. Creation is journaled
 // before attributes or references are added, so rollback removes those
 // later changes first. Committed bindings live until the store is destroyed.
-// The journal must outlive the store and no transaction may outlive it.
+// The journal must outlive the store and pending actions must be settled before it is destroyed.
 class BindingsStore {
 public:
   explicit BindingsStore(UndoLog &undo) : undo_(undo) {}
-  ~BindingsStore() { assert(!undo_.active()); }
+  ~BindingsStore() { assert(undo_.empty()); }
   BindingsStore(const BindingsStore &) = delete;
   BindingsStore &operator=(const BindingsStore &) = delete;
 

@@ -169,8 +169,8 @@ private:
                    const vector<pair<const Type *, const Type *>> &subst);
 
 public:
-  // Construct while undo is idle. It must outlive this store, and any
-  // transaction using the store must close before the store is destroyed.
+  // Shared constants are not journaled. The log must outlive this store;
+  // settle its pending actions before destroying the store.
   explicit TypeStore(UndoLog &undo);
   TypeStore(const TypeStore &) = delete;
   TypeStore &operator=(const TypeStore &) = delete;
@@ -202,7 +202,7 @@ public:
   // A failed unification is not undone immediately: earlier changes remain
   // available for diagnostics. Rolling back the shared transaction undoes
   // them together with earlier successful unifications and allocations.
-  // Without an active transaction, changes are permanent. Binding a
+  // Changes become permanent on commit. Binding a
   // variable to a kind it forbids fails; binding it to another variable
   // passes its forbidden kinds on to that variable.
   bool unify(const Type *a, const Type *b);

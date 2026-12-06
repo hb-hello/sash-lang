@@ -5,6 +5,8 @@
 int main() {
   UndoLog log;
   TypeStore types(log);
+  assert(log.empty()); // Store constants are permanent, not journaled.
+  log.rollback();
   const Type *voidType = types.voidType();
   const Type *intType = types.intType();
 
@@ -46,9 +48,10 @@ int main() {
   {
     const Type *a = types.freshVar();
     {
-      UndoLog::Transaction transaction(log);
+      log.commit();
       assert(types.forbidKind(a, Type::VOID));
       assert(!types.unify(a, voidType));
+      log.rollback();
     }
     assert(a->forbiddenKinds.empty());
     assert(types.unify(a, voidType));
@@ -60,9 +63,10 @@ int main() {
     const Type *b = types.freshVar();
     assert(types.forbidKind(a, Type::VOID));
     {
-      UndoLog::Transaction transaction(log);
+      log.commit();
       assert(types.unify(a, b));
       assert(b->forbiddenKinds.count(Type::VOID));
+      log.rollback();
     }
     assert(b->forbiddenKinds.empty());
     assert(types.unify(b, voidType));
@@ -80,4 +84,5 @@ int main() {
     // The original is untouched by the instance's binding.
     assert(isUnbound(a));
   }
+  log.commit();
 }

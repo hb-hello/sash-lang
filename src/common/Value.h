@@ -31,6 +31,9 @@ private:
 
   explicit Value(std::uint64_t bits) noexcept : bits_(bits) {}
 
+  // Defined only in Value.C; allocation and storage types stay internal.
+  template <class T> static Value allocate(ValueType tag, T data);
+
 public:
   // Integer zero is also the empty state left behind by a move.
   Value() noexcept = default;
@@ -84,7 +87,8 @@ private:
   }
 
 public:
-  // Borrows this value for printing without acquiring or consuming ownership.
+  // Prints literal-style contents recursively without acquiring ownership.
+  // Strings are quoted/escaped; dictionary entry order is unspecified.
   void print(std::ostream &out) const;
 
   // Compare tags and contents recursively, not allocation addresses. Strings

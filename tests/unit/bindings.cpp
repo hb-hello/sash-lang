@@ -37,18 +37,19 @@ int main() {
   assert(view.get<Text>() == nullptr);
 
   {
-    UndoLog::Transaction transaction(log);
+    log.commit();
     assert(!bindings->insert(Number{9}));
     assert(bindings->insert(Text{"temporary"}));
     log.assign(number->value, 3);
+    log.rollback();
   }
   assert(bindings->get<Number>() == number && number->value == 1);
   assert(bindings->get<Text>() == nullptr);
   {
-    UndoLog::Transaction transaction(log);
+    log.commit();
     assert(bindings->insert(Text{"committed"}));
     log.assign(number->value, 4);
-    transaction.commit();
+    log.commit();
   }
   assert(bindings->get<Text>()->value == "committed" && number->value == 4);
 
@@ -57,7 +58,7 @@ int main() {
   Bindings *reference = bindings;
   std::weak_ptr<int> lifetime;
   {
-    UndoLog::Transaction transaction(log);
+    log.commit();
     Bindings *temporary = store.make();
     auto payload = std::make_shared<int>(7);
     lifetime = payload;
@@ -72,6 +73,7 @@ int main() {
       store.make();
       symbols.insert(std::to_string(i));
     }
+    log.rollback();
   }
   assert(reference == bindings && lifetime.expired());
   assert(symbols.insert("x") == name && *name == "x");
@@ -81,10 +83,11 @@ int main() {
   std::unordered_map<int, int> values;
   assert(log.insert(values, -1, 5));
   {
-    UndoLog::Transaction transaction(log);
+    log.commit();
     for (int i = 0; i < 1000; ++i)
       assert(log.insert(values, i, i));
     assert(!log.insert(values, -1, 9));
+    log.rollback();
   }
   assert(values.size() == 1 && values.at(-1) == 5);
 
@@ -92,7 +95,7 @@ int main() {
   // is caught inside the transaction. This later, unlogged entry must stay.
   std::unordered_map<int, MoveFailure> failures;
   {
-    UndoLog::Transaction transaction(log);
+    log.commit();
     try {
       log.insert(failures, 1, MoveFailure{});
       assert(false && "move should throw");
@@ -100,6 +103,8 @@ int main() {
     }
     assert(failures.empty());
     failures.try_emplace(1);
+    log.rollback();
   }
   assert(failures.size() == 1);
+  log.commit();
 }

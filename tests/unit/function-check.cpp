@@ -42,9 +42,14 @@ static unique_ptr<CmdDefStmt> makeCommand(const string &name,
 }
 
 static void check(CheckContext &ctx, DefStmt &fn) {
-  UndoLog::Transaction transaction(ctx.undoLog());
-  assert(fn.check(ctx) == Flow::FallsThrough);
-  transaction.commit();
+  ctx.undoLog().commit(); // Keep setup independent of this definition.
+  try {
+    assert(fn.check(ctx) == Flow::FallsThrough);
+  } catch (...) {
+    ctx.undoLog().rollback();
+    throw;
+  }
+  ctx.undoLog().commit();
   assert(ctx.types().level() == 0);
 }
 
@@ -138,10 +143,11 @@ int main() {
   AssignStmt assignment(new VarExpr("builtin", {}),
                         new ValueExpr(Literal(1L), {}), {});
   try {
-    UndoLog::Transaction transaction(ctx.undoLog());
+    ctx.undoLog().commit();
     assignment.check(ctx);
     assert(false);
   } catch (const runtime_error &error) {
+    ctx.undoLog().rollback();
     assert(string(error.what()).find("read-only") != string::npos);
   }
   assert(ctx.scopes().lookup(builtinName) == builtin);
@@ -280,10 +286,11 @@ int main() {
   }
   ReturnStmt topReturn(nullptr, {});
   try {
-    UndoLog::Transaction transaction(ctx.undoLog());
+    ctx.undoLog().commit();
     topReturn.check(ctx);
     assert(false);
   } catch (const runtime_error &error) {
+    ctx.undoLog().rollback();
     assert(string(error.what()).find("return outside") != string::npos);
   }
 
@@ -348,6 +355,7 @@ int main() {
   auto rejectedProgram = unique_ptr<CompoundStmt>(block(rejectedBuiltin.release()));
   try {
     checkProgram(rejectedProgram.get());
+    checkContext().undoLog().commit();
     assert(false);
   } catch (const runtime_error &error) {
     assert(string(error.what()).find("read-only") != string::npos);
@@ -360,6 +368,7 @@ int main() {
   builtinProgram->add(new ExprStmt(new InvocationExpr(lenList,
       new vector<ExprNode *>{new ListExpr(nullptr, {})}, {}), {}));
   checkProgram(builtinProgram.get());
+  checkContext().undoLog().commit();
   assert(lenText->bindings() == lenList->bindings());
   assert(lenText->bindings()->get<ReadOnly>());
   assert(lenText->bindings()->get<ProgramElem *>() == nullptr);
@@ -368,6 +377,7 @@ int main() {
       new InvocationExpr(laterLen,
           new vector<ExprNode *>{new ListExpr(nullptr, {})}, {}), {})));
   checkProgram(laterProgram.get());
+  checkContext().undoLog().commit();
   assert(laterLen->bindings() == lenText->bindings());
 
   auto call = [](const string &name, vector<ExprNode *> args) {
@@ -382,12 +392,14 @@ int main() {
   auto getProgram = unique_ptr<CompoundStmt>(block(new AssignStmt(selected,
       call("get", {pair(), new ValueExpr(Literal(1L), {})}), {})));
   checkProgram(getProgram.get());
+  checkContext().undoLog().commit();
   assert(resolve(selected->bindings()->get<Scheme>()->type())->isStr());
 
   auto failsProgram = [](CompoundStmt *program, const string &message) {
     unique_ptr<CompoundStmt> owned(program);
     try {
       checkProgram(program);
+      checkContext().undoLog().commit();
       assert(false);
     } catch (const runtime_error &error) {
       assert(string(error.what()).find(message) != string::npos);
@@ -398,6 +410,7 @@ int main() {
   auto dynamicIndex = unique_ptr<CompoundStmt>(block(new AssignStmt(
       new VarExpr("getIndex", {}), new ValueExpr(Literal(0L), {}), {})));
   checkProgram(dynamicIndex.get());
+  checkContext().undoLog().commit();
   failsProgram(block(new ExprStmt(call("get", {pair(), new VarExpr("getIndex", {})}), {})),
                "literal 0 or 1");
   failsProgram(block(new ExprStmt(call("get", {pair()}), {})), "expects 2 arguments");
@@ -409,9 +422,26 @@ int main() {
   mutableList->add(new ExprStmt(call("push", {new VarExpr("mutableList", {}),
       new ValueExpr(Literal(1L), {})}), {}));
   checkProgram(mutableList.get());
+  checkContext().undoLog().commit();
   auto argvMutation = makeCommand("argvMutation", {}, new ExprStmt(call("push", {
       new VarExpr("argv", {}), new ValueExpr(Literal(string("extra")), {})}), {}));
   auto argvProgram = unique_ptr<CompoundStmt>(block(argvMutation.release()));
   checkProgram(argvProgram.get());
+  checkContext().undoLog().commit();
 
+  // Successful checking leaves one shared journal pending for evaluation.
+  // Simulate a later runtime failure and verify both states roll back.
+  auto pending = unique_ptr<CompoundStmt>(block(new AssignStmt(
+      new VarExpr("pendingRuntime", {}), new ValueExpr(Literal(1L), {}), {})));
+  checkProgram(pending.get());
+  assert(&checkContext().undoLog() == &::undoLog());
+  const auto *pendingName = checkContext().symbols().find("pendingRuntime");
+  assert(checkContext().scopes().lookup(pendingName));
+  int runtimeValue = 0;
+  ::undoLog().assign(runtimeValue, 1);
+  ::undoLog().rollback();
+  assert(runtimeValue == 0 && ::undoLog().empty());
+  assert(!checkContext().scopes().lookup(pendingName));
+
+  ctx.undoLog().commit();
 }

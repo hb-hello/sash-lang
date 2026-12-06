@@ -32,11 +32,9 @@ public:
     assert(symbol && bindings);
     if (lookup(symbol))
       return false;
-    if (undo_.active()) {
-      undo_.record(std::weak_ptr{entries_}, [symbol](auto &entries) noexcept {
-        entries.erase(symbol);
-      });
-    }
+    undo_.record(std::weak_ptr{entries_}, [symbol](auto &entries) noexcept {
+      entries.erase(symbol);
+    });
     // If allocation throws, erasing the absent key is harmless. Any later
     // successful insertion receives its own undo action.
     return entries_->emplace(symbol, bindings).second;
@@ -49,12 +47,10 @@ public:
     auto found = entries_->find(symbol);
     if (found == entries_->end())
       return false;
-    if (undo_.active()) {
-      undo_.record(std::weak_ptr{entries_},
-                   [symbol, old = found->second](auto &entries) noexcept {
-                     entries.find(symbol)->second = old;
-                   });
-    }
+    undo_.record(std::weak_ptr{entries_},
+                 [symbol, old = found->second](auto &entries) noexcept {
+                   entries.find(symbol)->second = old;
+                 });
     found->second = bindings;
     return true;
   }
