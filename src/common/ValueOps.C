@@ -178,6 +178,12 @@ bool asBool(const Value &value) {
     throw std::logic_error("Logical operand must be a boolean");
   return value.payload() != 0;
 }
+
+const std::string &asString(const Value &value) {
+  if (value.type() != STRING_VALUE)
+    throw std::logic_error("Operand must be a string");
+  return storage<std::string>(value);
+}
 } // namespace value_ops
 
 Value get(const Value &container, const Value &key) {

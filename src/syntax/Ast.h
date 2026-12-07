@@ -400,6 +400,7 @@ public:
   const CmdNode *cmd() const { return cmd_.get(); }
   CmdNode *cmd() { return cmd_.get(); }
   Flow check(CheckContext &) override;
+  void eval(EvalContext &) const override;
   void print(ostream &out, int indent = 0) const override;
 };
 
@@ -538,6 +539,7 @@ public:
 
   void addArg(ExprNode *arg) { args_.emplace_back(arg); }
   void check(CheckContext &) override;
+  int eval(EvalContext &) const override;
   void print(ostream &out, int indent = 0) const override;
 };
 
@@ -564,6 +566,7 @@ public:
   }
 
   void check(CheckContext &) override;
+  int eval(EvalContext &) const override;
   void print(ostream &out, int indent = 0) const override;
 };
 

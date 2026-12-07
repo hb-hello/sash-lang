@@ -4,6 +4,7 @@
 #include "Value.h"
 
 #include <functional>
+#include <string>
 #include <utility>
 
 // Operand callbacks return owning Values. Explicit sequencing guarantees
@@ -57,6 +58,8 @@ Value greaterEqual(const Value &lhs, const Value &rhs);
 // No implicit conversions or truthiness conversion.
 std::int64_t asInt(const Value &value);
 bool asBool(const Value &value);
+// Borrowed: valid while value, or a copy sharing its storage, is alive.
+const std::string &asString(const Value &value);
 
 // Callable operations for binaryOpLazy. Template definitions live here
 // because the RHS callback type is supplied by the evaluator.

@@ -447,13 +447,21 @@ const Type *ShellWordExpr::check(CheckContext &ctx) {
 }
 
 const Type *CaptureExpr::check(CheckContext &ctx) {
-  // $(cmd): the captured output is a String.
+  // $(cmd): the captured output is a String. The grammar puts & only at the
+  // top of a command, and only a command statement may run in background.
+  if (auto *op = dynamic_cast<OpCmd *>(cmd_.get());
+      op && op->op() == OpCmd::BACKGROUND)
+    error(op->loc(), "background command in a command substitution");
   cmd_->check(ctx);
   return ctx.types().stringType();
 }
 
 const Type *CmdCondExpr::check(CheckContext &ctx) {
-  // A command used as a condition: its success is the truth value.
+  // A command used as a condition: its success is the truth value, which a
+  // background command does not have.
+  if (auto *op = dynamic_cast<OpCmd *>(cmd_.get());
+      op && op->op() == OpCmd::BACKGROUND)
+    error(op->loc(), "background command in a condition");
   cmd_->check(ctx);
   return ctx.types().boolType();
 }

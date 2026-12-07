@@ -27,6 +27,9 @@ int evaluateProgram(CompoundStmt *program) {
     if (!program)
       throw std::invalid_argument("Cannot evaluate a null program");
     EvalContext &ctx = evalContext();
+    // Collect background commands that finished since the last input, even
+    // if this one runs no command.
+    ctx.cmdRunner().reapBackground();
     auto &globals = ctx.globals();
     // One snapshot covers every global write, including vector growth.
     // Values share read-only storage; container updates replace their values.
@@ -63,7 +66,9 @@ Value ValueExpr::eval(EvalContext &) const {
 Value ShellWordExpr::eval(EvalContext &) const { return Value::string(text_); }
 
 Value CmdCondExpr::eval(EvalContext &ctx) const {
-  return Value::boolean(cmd_->eval(ctx) == 0);
+  const int status = cmd_->eval(ctx);
+  ctx.setLastStatus(status);
+  return Value::boolean(status == 0);
 }
 
 Value VarExpr::eval(EvalContext &ctx) const {
@@ -221,4 +226,59 @@ void IfStmt::eval(EvalContext &ctx) const {
 void WhileStmt::eval(EvalContext &ctx) const {
   while (value_ops::asBool(cond_->eval(ctx)))
     body_->eval(ctx);
+}
+
+void CmdStmt::eval(EvalContext &ctx) const {
+  ctx.setLastStatus(cmd_->eval(ctx));
+}
+
+// Commands
+
+int PrimitiveCmd::eval(EvalContext &ctx) const {
+  // The checker binds a head name only to a user-defined command.
+  const auto *name = dynamic_cast<const VarExpr *>(head_.get());
+  const Bindings *defined = name ? name->bindings() : nullptr;
+
+  // Every word becomes a string Value, evaluated left to right in this
+  // process. A name the checker left unbound and an unparenthesized integer
+  // literal are literal text; the rest are string expressions.
+  auto word = [&ctx](const ExprNode *expr) {
+    if (!expr->parenthesized()) {
+      if (auto *name = dynamic_cast<const VarExpr *>(expr);
+          name && !name->bindings())
+        return Value::string(name->name());
+      if (auto *literal = dynamic_cast<const ValueExpr *>(expr);
+          literal && literal->value().type() == Literal::INT_VALUE)
+        return Value::string(std::to_string(literal->value().integer()));
+    }
+    return expr->eval(ctx);
+  };
+
+  // A user-defined command gets only its arguments; an external one gets
+  // its name first, as argv[0].
+  std::vector<Value> words;
+  words.reserve(1 + args_.size());
+  if (!defined)
+    words.push_back(word(head_.get()));
+  for (const auto &arg : args_)
+    words.push_back(word(arg.get()));
+  return defined ? runCmdDef(ctx, defined, std::move(words))
+                 : ctx.cmdRunner().runCmd(words);
+}
+
+int OpCmd::eval(EvalContext &ctx) const {
+  switch (op_) {
+  case BACKGROUND: {
+    // The checker allows & only on a command statement. The child evaluates
+    // the whole operand, which may be a list or a user-defined command.
+    const CmdNode *cmd = args_[0].get();
+    ctx.cmdRunner().runInBackground([&ctx, cmd]() { return cmd->eval(ctx); });
+    return 0;
+  }
+  case PIPE:
+  case AND:
+  case OR:
+    break;
+  }
+  throw std::logic_error("evaluation is not implemented");
 }

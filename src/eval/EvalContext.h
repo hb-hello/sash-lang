@@ -2,8 +2,10 @@
 #define SASH_EVAL_CONTEXT_H
 
 #include "AR.h"
+#include "CmdRunner.h"
 
 #include <cassert>
+#include <cstdlib>
 #include <vector>
 
 /*
@@ -18,9 +20,22 @@ private:
   std::vector<Value> globals_;
   // Non-owning, oldest call first. Pop each pointer before its AR dies.
   std::vector<AR *> callStack_;
+  CmdRunner cmdRunner_;
+  // Status of the last complete command run (a command statement or
+  // condition); 0 before any.
+  int lastStatus_ = 0;
+
+  static const char *cmdRootDirFromEnv() {
+    const char *root = std::getenv("SASH_CMD_ROOT_DIR");
+    return root && *root ? root : "/";
+  }
 
 public:
-  EvalContext() = default;
+  EvalContext() : cmdRunner_(cmdRootDirFromEnv()) {}
+  CmdRunner &cmdRunner() { return cmdRunner_; }
+  const CmdRunner &cmdRunner() const { return cmdRunner_; }
+  int lastStatus() const { return lastStatus_; }
+  void setLastStatus(int status) { lastStatus_ = status; }
   std::vector<Value> &globals() { return globals_; }
   const std::vector<Value> &globals() const { return globals_; }
   std::vector<AR *> &callStack() { return callStack_; }

@@ -4,6 +4,7 @@
 #include "Attributes.h"
 #include "Bindings.h"
 #include "EvalContext.h"
+#include "ValueOps.h"
 
 #include <cassert>
 #include <stdexcept>
@@ -81,4 +82,41 @@ Value runDef(EvalContext &ctx, const Bindings *bindings,
   }
   throw std::logic_error("Function completed without returning: " +
                          definition->name());
+}
+
+int runCmdDef(EvalContext &ctx, const Bindings *bindings,
+              std::vector<Value> args) {
+  // Find the source definition and its checked frame size, as runDef does.
+  const auto *source = bindings->get<ProgramElem *>();
+  const auto *definition =
+      source ? dynamic_cast<const CmdDefStmt *>(*source) : nullptr;
+  const auto *size = bindings->get<FrameSize>();
+  if (!definition || !size)
+    throw std::logic_error("Command has no definition or frame size");
+  const std::size_t arity = definition->arity();
+  if (args.size() < arity || arity > size->size)
+    throw std::logic_error("Too few arguments or frame size for command");
+
+  // The checker allocates the named parameters first, in declaration order,
+  // then the implicit argv. A parameter named argv is one of those first
+  // slots and already holds its own word.
+  AR frame(size->size);
+  for (std::size_t i = 0; i < arity; ++i)
+    frame.vals[i] = args[i];
+  const auto *argvOffset = definition->argv()->bindings()->get<Offset>();
+  assert(argvOffset && argvOffset->offset < 0);
+  const auto argvIndex = static_cast<std::size_t>(-(argvOffset->offset + 1));
+  if (argvIndex >= arity)
+    frame.vals[argvIndex] = Value::list(std::move(args));
+
+  return ctx.cmdRunner().runInChild([&]() -> int {
+    ctx.setLastStatus(0); // only the commands this body runs count
+    EvalContext::CallGuard call(ctx, frame);
+    try {
+      definition->body()->eval(ctx);
+    } catch (ReturnValue &result) {
+      return static_cast<int>(value_ops::asInt(result.value));
+    }
+    return ctx.lastStatus();
+  });
 }

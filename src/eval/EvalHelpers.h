@@ -27,4 +27,13 @@ Value runDef(EvalContext &ctx, const Bindings *bindings,
              const std::vector<std::unique_ptr<ExprNode>> &arguments,
              std::optional<ValueType> resultType = std::nullopt);
 
+// Run a user-defined command with its already evaluated argument words. The
+// frame is built here, in the caller's process: the named parameters take
+// the first words, and argv (unless a parameter is named argv) the list of
+// all of them. The body then runs in a child process, so its changes to
+// variables stay private to it. Returns the status: the value of a return,
+// otherwise that of the last command the body ran, or 0 if it ran none.
+int runCmdDef(EvalContext &ctx, const Bindings *bindings,
+              std::vector<Value> args);
+
 #endif

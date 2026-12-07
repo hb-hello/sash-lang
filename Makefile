@@ -56,6 +56,7 @@ $(BUILD)/tests/unit/types: src/common/UndoLog.C src/check/Type.C
 $(BUILD)/tests/unit/function-check $(BUILD)/tests/unit/function-eval $(BUILD)/tests/unit/builtins: src/common/UndoLog.C src/check/Literal.C \
   src/syntax/Ast.C src/check/Check.C src/check/CheckContext.C src/check/Type.C \
   src/common/Builtins.C src/eval/Eval.C src/eval/EvalHelpers.C \
+  src/eval/CmdRunner.C src/eval/CmdFinder.C \
   src/common/Value.C src/common/ValueOps.C
 
 $(BUILD)/tests/unit/%: tests/unit/%.cpp $(HEADERS) | $(BUILD)/tests/unit

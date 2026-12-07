@@ -1,0 +1,3 @@
+if /bin/true & then
+   /bin/echo started
+fi
