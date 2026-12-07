@@ -7,6 +7,7 @@
 #include "Value.h"
 #include "ValueOps.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cerrno>
 #include <csignal>
@@ -67,7 +68,8 @@ public:
 
 /*
  * Interpreter entry-point. The driver calls this after checkProgram
- * for each script or complete interactive input.
+ * for each script or complete interactive input. Returns the status of the
+ * last command it ran, 0 if it ran none, or 130 if interrupted.
  */
 int evaluateProgram(CompoundStmt *program) {
   UndoLog &log = undoLog();
@@ -90,6 +92,7 @@ int evaluateProgram(CompoundStmt *program) {
     log.record([&globals, snapshot = globals]() mutable noexcept {
       globals.swap(snapshot);
     });
+    ctx.setLastStatus(0); // only the commands this input runs count
     program->eval(ctx);
     ctx.checkInterrupt();
   } catch (const EvalContext::Interrupted &interruption) {
@@ -103,8 +106,8 @@ int evaluateProgram(CompoundStmt *program) {
     throw;
   }
   log.commit();
-  // TODO: Return the last exit status once EvalContext tracks execution state.
-  return 0;
+  // The last command's status, as for a user-defined command's body.
+  return evalContext().lastStatus();
 }
 
 // Expressions
@@ -251,6 +254,10 @@ Value OpExpr::eval(EvalContext &ctx) const {
 
 Value CaptureExpr::eval(EvalContext &ctx) const {
   ctx.checkInterrupt();
+  if (isBuiltinCd(cmd_.get())) {
+    ctx.setLastStatus(rejectForkedCd());
+    return Value::string("");
+  }
   auto captured = ctx.cmdRunner().capture([&]() { return cmd_->eval(ctx); });
   if (captured.status == 128 + SIGINT && ctx.interrupted())
     throw EvalContext::Interrupted{
@@ -341,6 +348,8 @@ int PrimitiveCmd::eval(EvalContext &ctx) const {
     words.push_back(word(head_.get()));
   for (const auto &arg : args_)
     words.push_back(word(arg.get()));
+  if (isBuiltinCd(this))
+    return runCd(words);
   const std::string commandName = defined ? name->name()
                                          : value_ops::asString(words[0]);
   const int status = defined ? runCmdDef(ctx, defined, std::move(words))
@@ -362,21 +371,27 @@ int OpCmd::eval(EvalContext &ctx) const {
     // The checker allows & only on a command statement. The child evaluates
     // the whole operand, which may be a list or a user-defined command.
     const CmdNode *cmd = args_[0].get();
+    if (isBuiltinCd(cmd))
+      return rejectForkedCd();
     ctx.cmdRunner().runInBackground([&ctx, cmd]() { return cmd->eval(ctx); });
     return 0;
   }
   case PIPE: {
     std::vector<std::function<int()>> stages;
+    std::vector<const CmdNode *> cdStages;
     auto collect = [&](auto &&self, const CmdNode *node) -> void {
       const auto *op = dynamic_cast<const OpCmd *>(node);
       if (op && op->op() == PIPE) {
         self(self, op->arg(0));
         self(self, op->arg(1));
       } else {
+        cdStages.push_back(node);
         stages.emplace_back([&ctx, node]() { return node->eval(ctx); });
       }
     };
     collect(collect, this);
+    if (std::any_of(cdStages.begin(), cdStages.end(), isBuiltinCd))
+      return rejectForkedCd();
     const int status = ctx.cmdRunner().runPipeline(stages);
     if (status == 128 + SIGINT) {
       if (ctx.interrupted())
@@ -425,6 +440,13 @@ int FileRedirCmd::eval(EvalContext &ctx) const {
     default: throw std::logic_error("Unknown redirection mode");
     }
     redirects.push_back({mode, path});
+  }
+  // cd must change this process's directory: the child only opens the
+  // files, reporting a failure as for any command, and cd runs here after.
+  if (isBuiltinCd(command)) {
+    const int opened =
+        ctx.cmdRunner().runRedirected(redirects, []() { return 0; });
+    return opened == 0 ? command->eval(ctx) : opened;
   }
   const int status = ctx.cmdRunner().runRedirected(
       redirects, [&]() { return command->eval(ctx); });

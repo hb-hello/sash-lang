@@ -1,0 +1,9 @@
+# A return status passes through two levels of user commands and pipelines.
+cmd inner()
+   cat > /dev/null
+   return 4
+end
+cmd outer()
+   echo x | inner
+end
+outer | cat | outer

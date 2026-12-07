@@ -1,0 +1,44 @@
+# Values persist across inputs; containers are copied on assignment.
+xs = [1, 2]
+ys = xs
+(push ys 3)
+(print xs)
+(print ys)
+# Arguments are copies: changing a parameter leaves the caller's list alone.
+fun total(list)
+   s = 0
+   i = 0
+   while (i < (len list)) do
+      s = s + (at list i)
+      i = i + 1
+   done
+   return s
+end
+fun grow(list, n)
+   (push list n)
+   return total list
+end
+(print (grow xs 10))
+(print xs)
+# A runtime error rolls back the whole input: the push before it and the
+# declaration of bad.
+fun zero()
+   return 0
+end
+(push xs 100); bad = 1 / (zero)
+(print xs)
+# A rejected input runs nothing, so its push never happens, and a later
+# input may declare the name it tried to.
+(push ys 4); oops = ys ++ 1
+(print ys)
+oops = total ys
+(print oops)
+# A nested list is copied out, changed and written back; the dictionary it
+# was copied from keeps its own list.
+d = {"a": [1]}
+e = d
+l = (at e "a")
+(push l 2)
+(insert e "a" l)
+(print d)
+(print e)

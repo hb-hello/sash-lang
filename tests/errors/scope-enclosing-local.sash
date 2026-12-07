@@ -1,0 +1,10 @@
+# Nor a local of it, even one assigned before the nested definition.
+fun outer()
+   count = 1
+   fun bump()
+      count = count + 1
+      return count
+   end
+   return bump
+end
+(print (outer))

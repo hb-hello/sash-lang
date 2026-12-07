@@ -31,6 +31,12 @@
 
   static bool emittedEofEol = false;
 
+  /* Argument position: a command head has been read, so the statement
+     keywords (if, while, fun, cmd, return, break, continue) are plain words
+     here. Operators, '$(' and the block keywords lead to a new command head,
+     where they are keywords again. */
+  static bool inArgs = false;
+
   #define YY_USER_ACTION \
     { \
       yylloc.first_line = curLine; \
@@ -75,7 +81,21 @@
   }
 
   #define PLAIN(tok)   { atCmdPos = false; assignPending = false; return tok; }
-  #define OPENS(tok)   { atCmdPos = true;  assignPending = false; return tok; }
+  #define OPENS(tok)   { atCmdPos = true;  assignPending = false; inArgs = false; return tok; }
+  /* A word-like token: whatever follows it in shell mode is an argument. */
+  #define ARG(tok)     { atCmdPos = false; assignPending = false; inArgs = true; return tok; }
+  /* An operator after which a new command head is expected. */
+  #define HEAD(tok)    { atCmdPos = false; assignPending = false; inArgs = false; return tok; }
+  /* A statement keyword: a keyword where a command may start, otherwise the
+     identifier it spells, which as an argument is plain text. */
+  #define STARTS(tok) \
+    { \
+      if (inArgs) { \
+        yylval.str = new std::string(yytext, yyleng); \
+        ARG(IDENTIFIER) \
+      } \
+      HEAD(tok) \
+    }
 %}
 
 DIGIT   [0-9]
@@ -102,7 +122,7 @@ WORDCH  [^ \t\n\"()|&<>;]
                                               text->push_back(yytext[i]);
                                             }
                                             yylval.str = text;
-                                            PLAIN(STRING)
+                                            ARG(STRING)
                                           }
 <INITIAL,EXPR>\"([^\"\\\n]|\\.|\\\n)*     {
                                             lexError("unterminated string literal");
@@ -110,9 +130,9 @@ WORDCH  [^ \t\n\"()|&<>;]
                                             PLAIN(STRING)
                                           }
 
-<INITIAL,EXPR>{DIGIT}+  { yylval.num = std::strtol(yytext, nullptr, 10); PLAIN(INTEGER) }
+<INITIAL,EXPR>{DIGIT}+  { yylval.num = std::strtol(yytext, nullptr, 10); ARG(INTEGER) }
 
-<INITIAL,EXPR>\$\( { ctx.push_back(YY_START); BEGIN(INITIAL); PLAIN(CMDSUB) }
+<INITIAL,EXPR>\$\( { ctx.push_back(YY_START); BEGIN(INITIAL); HEAD(CMDSUB) }
 <INITIAL,EXPR>\(   { ctx.push_back(YY_START); BEGIN(EXPR);    PLAIN(LPAREN) }
 <INITIAL,EXPR>\)   {
                      if (!ctx.empty()) {
@@ -121,7 +141,7 @@ WORDCH  [^ \t\n\"()|&<>;]
                      } else {
                        BEGIN(INITIAL);     /* stray ')': let the parser report it */
                      }
-                     PLAIN(RPAREN)
+                     ARG(RPAREN)          /* a parenthesized word or capture */
                    }
 
 <EXPR>true   PLAIN(TRUE)
@@ -162,27 +182,37 @@ WORDCH  [^ \t\n\"()|&<>;]
 <EXPR>:    PLAIN(COLON)
 <EXPR>{ID} { yylval.str = new std::string(yytext, yyleng); PLAIN(IDENTIFIER) }
 
- /* Keywords are reserved in shell mode. then/do/else and the closing keywords
-    begin a new statement, so an assignment may follow them on the same line. */
-<INITIAL>if        PLAIN(IF)
+ /* Keywords are reserved in shell mode, except that the statement keywords
+    are plain words in a command's arguments (STARTS). then/do/else and the
+    closing keywords begin a new statement, so an assignment may follow them
+    on the same line. */
+<INITIAL>if        STARTS(IF)
 <INITIAL>then      OPENS(THEN)
-<INITIAL>elif      PLAIN(ELIF)
+<INITIAL>elif      HEAD(ELIF)
 <INITIAL>else      OPENS(ELSE)
 <INITIAL>fi        OPENS(FI)
-<INITIAL>while     PLAIN(WHILE)
+<INITIAL>while     STARTS(WHILE)
 <INITIAL>do        OPENS(DO)
 <INITIAL>done      OPENS(DONE)
-<INITIAL>fun       PLAIN(FUN)
-<INITIAL>cmd       PLAIN(CMD)
+<INITIAL>fun       STARTS(FUN)
+<INITIAL>cmd       STARTS(CMD)
 <INITIAL>end       OPENS(END)
-<INITIAL>break     PLAIN(BREAK)
-<INITIAL>continue  PLAIN(CONTINUE)
-<INITIAL>return    { ctx.clear(); BEGIN(EXPR); PLAIN(RETURN) }
+<INITIAL>break     STARTS(BREAK)
+<INITIAL>continue  STARTS(CONTINUE)
+<INITIAL>return    {
+                     if (inArgs) {
+                       yylval.str = new std::string(yytext, yyleng);
+                       ARG(IDENTIFIER)
+                     }
+                     ctx.clear();
+                     BEGIN(EXPR);
+                     HEAD(RETURN)
+                   }
 
-<INITIAL>\|\| PLAIN(CMD_OR)
-<INITIAL>\|   PLAIN(PIPE)
-<INITIAL>&&   PLAIN(CMD_AND)
-<INITIAL>&    PLAIN(BACKGROUND)
+<INITIAL>\|\| HEAD(CMD_OR)
+<INITIAL>\|   HEAD(PIPE)
+<INITIAL>&&   HEAD(CMD_AND)
+<INITIAL>&    HEAD(BACKGROUND)
 <INITIAL>>>   PLAIN(REDIR_APPEND)
 <INITIAL>>    PLAIN(REDIR_OUT)
 <INITIAL><    PLAIN(REDIR_IN)
@@ -206,6 +236,7 @@ WORDCH  [^ \t\n\"()|&<>;]
                      bool pending = assignPending;
                      atCmdPos = false;
                      assignPending = false;
+                     inArgs = true;
 
                      if (pending && yytext[0] == '=' && yytext[1] != '=') {
                        PUSH_BACK_TO(1)
@@ -252,6 +283,7 @@ static int endLogicalLine()
    BEGIN(INITIAL);
    atCmdPos = true;
    assignPending = false;
+   inArgs = false;
    return EOL;
 }
 
@@ -261,6 +293,7 @@ static int exprKeyword(int token, bool opensStmt)
    if (ctx.empty()) {
       BEGIN(INITIAL);
       atCmdPos = opensStmt;
+      inArgs = false;
       return token;
    }
    atCmdPos = false;
@@ -279,6 +312,7 @@ void resetLexicalContext()
    BEGIN(INITIAL);
    atCmdPos = true;
    assignPending = false;
+   inArgs = false;
    emittedEofEol = false;
    curColumn = 1;
 }

@@ -1,0 +1,44 @@
+# A function keeps the definitions it was checked against: redefining inner
+# does not change outer, while new calls of inner see the new one.
+fun inner(n)
+   return n + 1
+end
+fun outer(n)
+   return (inner n) * 10
+end
+(print (outer 1))
+fun inner(n)
+   return n + 2
+end
+(print (outer 1))
+(print (inner 1))
+# Globals are read when the function runs, not when it is defined.
+count = 1
+fun getCount()
+   return count
+end
+count = 2
+(print (getCount))
+# A command's body runs in a child process; its writes stay there.
+cmd bump()
+   count = count + 1
+   (print count)
+end
+bump; bump
+(print count)
+# A rejected definition leaves no command behind, so up is still external
+# (and missing); a later definition works in pipelines and captures.
+cmd up()
+   tr a-z A-Z
+   echo (len argv)
+end
+echo lost | up
+cmd up()
+   tr a-z A-Z
+end
+echo hi | up
+out = $(echo nested | up)
+(print out)
+# A failing command does not end the session.
+no-such-command-sash
+(print (outer 0))

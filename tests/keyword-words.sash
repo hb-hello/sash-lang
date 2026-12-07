@@ -1,0 +1,12 @@
+# Statement keywords (if, while, fun, cmd, return, break, continue) are plain
+# words in a command's arguments, and keywords where a command may start.
+echo if while fun cmd return break continue
+echo a while b if c
+cmd say(a, b)
+   echo a b
+end
+say return if
+x = $(echo while)
+(print x)
+echo cmd | tr a-z A-Z
+echo fun; if true then; echo inside; fi

@@ -1,0 +1,6 @@
+# A command whose body is a pipeline ending in a missing command (127), used
+# as the last stage of another pipeline.
+cmd f()
+   cat | no-such-command-sash
+end
+echo x | f

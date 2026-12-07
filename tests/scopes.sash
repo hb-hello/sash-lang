@@ -1,0 +1,48 @@
+# A nested definition sees globals and every enclosing function, including
+# the one it is defined in, but not the variables of enclosing definitions.
+x = "global x"
+
+# step calls countdown, the function it is defined in.
+fun countdown(n)
+   fun step(k)
+      if (k == 0) then
+         return 0
+      fi
+      return (countdown (k - 1)) + 1
+   end
+   return step n
+end
+(print (countdown 3))
+
+# A nested function calls itself, and a later sibling calls an earlier one.
+fun doubledSum(n)
+   fun down(k)
+      if (k == 0) then
+         return 0
+      fi
+      return k + (down (k - 1))
+   end
+   fun twice(k)
+      return (down k) * 2
+   end
+   return twice n
+end
+(print (doubledSum 4))
+
+# The parameter x is hidden from read, so its x is the global one.
+fun shadow(x)
+   fun read()
+      return x
+   end
+   return read
+end
+(print (shadow "parameter x"))
+
+# In a command word, a hidden variable name is plain text.
+cmd outer(a)
+   cmd inner()
+      echo a
+   end
+   inner
+end
+outer value

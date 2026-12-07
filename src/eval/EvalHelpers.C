@@ -3,12 +3,19 @@
 #include "Ast.h"
 #include "Attributes.h"
 #include "Bindings.h"
+#include "CmdFinder.h"
 #include "EvalContext.h"
 #include "ValueOps.h"
 
 #include <cassert>
+#include <cerrno>
+#include <cstdlib>
+#include <cstring>
+#include <iostream>
 #include <stdexcept>
 #include <utility>
+
+#include <unistd.h>
 
 // Shared write-back for assignments and mutating builtin arguments.
 // evaluateProgram snapshots globals once; individual writes need no journal.
@@ -119,4 +126,40 @@ int runCmdDef(EvalContext &ctx, const Bindings *bindings,
     }
     return ctx.lastStatus();
   });
+}
+
+bool isBuiltinCd(const CmdNode *cmd) {
+  while (const auto *redirect = dynamic_cast<const FileRedirCmd *>(cmd))
+    cmd = redirect->cmd();
+  const auto *primitive = dynamic_cast<const PrimitiveCmd *>(cmd);
+  const auto *name =
+      primitive ? dynamic_cast<const VarExpr *>(primitive->head()) : nullptr;
+  return name && !name->bindings() && name->name() == BUILTIN_CD;
+}
+
+int rejectForkedCd() {
+  std::cerr << BUILTIN_CD << ": cannot run in a pipeline or background\n";
+  return 1;
+}
+
+int runCd(const std::vector<Value> &words) {
+  if (words.size() > 2) {
+    std::cerr << BUILTIN_CD << ": too many arguments\n";
+    return 1;
+  }
+  const char *home = std::getenv("HOME");
+  const std::string dir = words.size() == 2 ? value_ops::asString(words[1])
+                          : home            ? home
+                                            : "";
+  if (dir.empty()) {
+    std::cerr << BUILTIN_CD << ": HOME not set\n";
+    return 1;
+  }
+  if (chdir(dir.c_str()) < 0) {
+    std::cerr << BUILTIN_CD << ": " << dir << ": " << std::strerror(errno)
+              << '\n';
+    return 1;
+  }
+  workingDirChanged();
+  return 0;
 }

@@ -9,6 +9,8 @@ trap 'rm -rf -- "$scratch"' EXIT
 for input in "$test_dir"/*.sash; do
    name=${input##*/}
    name=${name%.sash}
+   # interactive*.sash may recover from errors, so they run only with -i.
+   [[ $name == interactive* ]] && continue
    mkdir "$scratch/$name"
    if ! (cd "$scratch/$name" && "$program" "$input") \
        > "$scratch/$name.out" 2> "$scratch/$name.err"; then
@@ -22,7 +24,9 @@ for input in "$test_dir"/*.sash; do
    printf '%s passed\n' "$name"
 done
 
-for name in definitions interactive; do
+for input in "$test_dir/definitions.sash" "$test_dir"/interactive*.sash; do
+   name=${input##*/}
+   name=${name%.sash}
    if ! "$program" -i < "$test_dir/$name.sash" \
        > "$scratch/$name.interactive.out" \
        2> "$scratch/$name.interactive.err"; then

@@ -1,0 +1,8 @@
+# A nested function cannot read a parameter of the function around it.
+fun outer(n)
+   fun inner()
+      return n + 1
+   end
+   return inner
+end
+(print (outer 1))

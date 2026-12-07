@@ -1,0 +1,12 @@
+# The last command the body runs is a false nested in a loop and an if; the
+# command is the last pipeline stage, so its status is the pipeline's.
+cmd f()
+   i = 0
+   while (i < 2) do
+      if (i == 1) then
+         false
+      fi
+      i = i + 1
+   done
+end
+echo x | f

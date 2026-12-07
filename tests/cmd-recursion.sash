@@ -1,0 +1,39 @@
+# A command may call itself; each call runs in its own child process.
+
+# The recursive call is the body's last command, so the innermost status
+# comes back out through every level.
+cmd depth(marks)
+   if ((len marks) == 3) then
+      echo bottom
+      return 3
+   fi
+   echo marks
+   depth (marks ++ "x")
+end
+depth "x" || echo status propagated
+
+# Recursion through pipelines: each level brackets its input and passes it
+# on to the next one.
+cmd wrap(marks)
+   if ((len marks) == 0) then
+      cat
+      return 0
+   fi
+   rest = marks
+   first = (remove rest 0)
+   sed "s/.*/[&]/" | wrap (rest)
+end
+echo core | wrap "xxx"
+
+# A recursive command inside a capture, which recurses through captures.
+cmd count(marks)
+   if ((len marks) == 0) then
+      echo base
+      return 0
+   fi
+   rest = marks
+   first = (remove rest 0)
+   echo $(count (rest)) marks
+end
+out = $(count "abc")
+(print out)
