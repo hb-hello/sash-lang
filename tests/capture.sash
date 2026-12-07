@@ -1,0 +1,28 @@
+text = $(printf "first\nsecond\n\n")
+echo text
+empty = $(printf "\n\n")
+if (empty == "") then
+   echo "empty"
+fi
+space = $(printf "space \n\n")
+if (space == "space ") then
+   echo whitespace
+fi
+nested = $(echo $(echo nested) | tr a-z A-Z)
+if (nested == "NESTED") then
+   echo "nested"
+fi
+cmd unsuccessful()
+   echo retained
+   return 7
+end
+failed = $(unsuccessful)
+if (failed == "retained") then
+   echo nonzero-output
+fi
+redirected = $(echo written > capture-file)
+readback = $(cat < capture-file)
+if (redirected == "" && readback == "written") then
+   echo "redirected"
+fi
+echo stdout-preserved

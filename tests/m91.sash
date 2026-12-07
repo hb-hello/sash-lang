@@ -1,0 +1,22 @@
+# McCarthy 91: every n <= 100 yields 91 through nested recursion.
+fun m91(n)
+   if (n > 100) then
+      return n - 10
+   fi
+   return m91 (m91 (n + 11))
+end
+
+ok = true
+i = 0
+while (i <= 100) do
+   if ((m91 i) != 91) then
+      ok = false
+   fi
+   i = i + 1
+done
+
+if (ok) then
+   echo success
+else
+   echo failure
+fi

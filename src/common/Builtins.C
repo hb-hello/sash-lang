@@ -8,6 +8,7 @@
 
 #include <cassert>
 #include <cctype>
+#include <iostream>
 #include <limits>
 #include <unordered_map>
 
@@ -64,13 +65,15 @@ namespace {
 using namespace value_detail;
 
 enum class RuntimeBuiltin {
-  Len, At, Get, Insert, Remove, Push, Pop, Keys, Vals, Keyvals, Concat, Sum, Trim
+  Len, At, Get, Insert, Remove, Push, Pop, Keys, Vals, Keyvals, Concat, Sum, Trim,
+  Print
 };
 template <RuntimeBuiltin op>
 Value evalNative(std::span<Value> args, std::optional<ValueType> resultType);
 
 struct RuntimeEntry { std::size_t arity; BuiltinDef definition; };
 const std::unordered_map<std::string, RuntimeEntry> runtimeBuiltins = {
+    {"print", {1, {evalNative<RuntimeBuiltin::Print>, false}}},
     {"len", {1, {evalNative<RuntimeBuiltin::Len>, false}}},
     {"at", {2, {evalNative<RuntimeBuiltin::At>, false}}},
     {"get", {2, {evalNative<RuntimeBuiltin::Get>, false}}},
@@ -290,6 +293,13 @@ Value evalNative(std::span<Value> args, std::optional<ValueType> resultType) {
     while (end > begin && std::isspace(static_cast<unsigned char>(text[end - 1]))) --end;
     return Value::string(text.substr(begin, end - begin));
   }
+  case RuntimeBuiltin::Print:
+    if (first.type() == STRING_VALUE)
+      std::cout << value_ops::asString(first);
+    else
+      first.print(std::cout);
+    std::cout << '\n';
+    return Value{};
   }
   throw std::logic_error("Unknown builtin operation");
 }
@@ -305,6 +315,8 @@ std::vector<Builtin> builtinSchemes(TypeStore &types) {
     return types.cont(key, value, types.freshVar(), types.freshVar());
   };
 
+  // print : A -> void
+  add("print", types.funOf({types.freshVar()}, types.voidType()));
   // len : cont(K,V,D,S) -> int
   add("len", types.funOf({container(types.freshVar(), types.freshVar())},
                          types.intType()));

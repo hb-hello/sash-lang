@@ -1,0 +1,15 @@
+# Classic tak benchmark: base case returns z (the tarai variant returns y).
+# Three inner recursive calls produce the arguments of a fourth call.
+fun tak(x, y, z)
+   if (x <= y) then
+      return z
+   fi
+   return tak (tak (x - 1) y z) (tak (y - 1) z x) (tak (z - 1) x y)
+end
+
+(print (tak 0 1 2))
+(print (tak 3 2 1))
+(print (tak 6 3 0))
+(print (tak 9 6 3))
+(print (tak 12 8 4))
+(print (tak 15 10 5))

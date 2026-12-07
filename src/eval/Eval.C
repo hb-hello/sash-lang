@@ -8,8 +8,14 @@
 #include "ValueOps.h"
 
 #include <cassert>
+#include <cerrno>
+#include <csignal>
+#include <cstdio>
+#include <cstdlib>
 #include <iostream>
+#include <optional>
 #include <stdexcept>
+#include <system_error>
 #include <unordered_set>
 
 EvalContext &evalContext() {
@@ -17,13 +23,60 @@ EvalContext &evalContext() {
   return context;
 }
 
+// Initialized before installing the handler; no lazy initialization or
+// allocation is performed from signal context.
+static EvalContext *signalContext = nullptr;
+static void handleSigint(int) { signalContext->requestInterrupt(); }
+
+// Runs before main: SIGINT starts with its default action even if the
+// parent left it ignored, so Ctrl+C at the first prompt terminates.
+static const struct DefaultSigint {
+  DefaultSigint() {
+    struct sigaction action{};
+    action.sa_handler = SIG_DFL;
+    sigemptyset(&action.sa_mask);
+    if (sigaction(SIGINT, &action, nullptr) < 0) {
+      std::perror("sigaction");
+      std::_Exit(2);
+    }
+  }
+} defaultSigint;
+
+// While evaluating, SIGINT only requests an interrupt; outside evaluation
+// (e.g. at the interactive prompt) it keeps its default terminating action.
+class EvaluationSignals {
+public:
+  EvaluationSignals() {
+    signalContext = &evalContext();
+    signalContext->clearInterrupt();
+    struct sigaction action{};
+    action.sa_handler = handleSigint;
+    sigemptyset(&action.sa_mask);
+    if (sigaction(SIGINT, &action, nullptr) < 0)
+      throw std::system_error(errno, std::generic_category(), "sigaction");
+  }
+  ~EvaluationSignals() {
+    struct sigaction action{};
+    action.sa_handler = SIG_DFL;
+    sigemptyset(&action.sa_mask);
+    sigaction(SIGINT, &action, nullptr);
+  }
+  EvaluationSignals(const EvaluationSignals &) = delete;
+  EvaluationSignals &operator=(const EvaluationSignals &) = delete;
+};
+
 /*
  * Interpreter entry-point. The driver calls this after checkProgram
  * for each script or complete interactive input.
  */
 int evaluateProgram(CompoundStmt *program) {
   UndoLog &log = undoLog();
+  // Emplaced inside the try so a failed install still rolls back the
+  // checker's undo entries, and held until return so the catch handlers
+  // also run with SIGINT handled.
+  std::optional<EvaluationSignals> signals;
   try {
+    signals.emplace();
     if (!program)
       throw std::invalid_argument("Cannot evaluate a null program");
     EvalContext &ctx = evalContext();
@@ -38,6 +91,13 @@ int evaluateProgram(CompoundStmt *program) {
       globals.swap(snapshot);
     });
     program->eval(ctx);
+    ctx.checkInterrupt();
+  } catch (const EvalContext::Interrupted &interruption) {
+    log.rollback();
+    std::cerr << interruption.message << '\n';
+    evalContext().clearInterrupt();
+    evalContext().setLastStatus(130);
+    return 130;
   } catch (...) {
     log.rollback();
     throw;
@@ -189,13 +249,29 @@ Value OpExpr::eval(EvalContext &ctx) const {
   throw logic_error("OpExpr with an unknown operator");
 }
 
-// TODO: Capture expression
+Value CaptureExpr::eval(EvalContext &ctx) const {
+  ctx.checkInterrupt();
+  auto captured = ctx.cmdRunner().capture([&]() { return cmd_->eval(ctx); });
+  if (captured.status == 128 + SIGINT && ctx.interrupted())
+    throw EvalContext::Interrupted{
+        "command substitution cancelled; current input discarded"};
+  ctx.checkInterrupt();
+  ctx.setLastStatus(captured.status);
+  // Only trailing newlines are removed, preserving internal newlines and
+  // other whitespace. Move the completed buffer into the string Value.
+  while (!captured.output.empty() && captured.output.back() == '\n')
+    captured.output.pop_back();
+  return Value::string(std::move(captured.output));
+}
 
 // Statements
 
 void CompoundStmt::eval(EvalContext &ctx) const {
-  for (const auto &stmt : stmts_)
+  for (const auto &stmt : stmts_) {
+    ctx.checkInterrupt();
     stmt->eval(ctx);
+    ctx.checkInterrupt();
+  }
 }
 
 void ExprStmt::eval(EvalContext &ctx) const {
@@ -224,8 +300,10 @@ void IfStmt::eval(EvalContext &ctx) const {
 }
 
 void WhileStmt::eval(EvalContext &ctx) const {
-  while (value_ops::asBool(cond_->eval(ctx)))
+  while (value_ops::asBool(cond_->eval(ctx))) {
+    ctx.checkInterrupt();
     body_->eval(ctx);
+  }
 }
 
 void CmdStmt::eval(EvalContext &ctx) const {
@@ -235,6 +313,7 @@ void CmdStmt::eval(EvalContext &ctx) const {
 // Commands
 
 int PrimitiveCmd::eval(EvalContext &ctx) const {
+  ctx.checkInterrupt();
   // The checker binds a head name only to a user-defined command.
   const auto *name = dynamic_cast<const VarExpr *>(head_.get());
   const Bindings *defined = name ? name->bindings() : nullptr;
@@ -262,11 +341,22 @@ int PrimitiveCmd::eval(EvalContext &ctx) const {
     words.push_back(word(head_.get()));
   for (const auto &arg : args_)
     words.push_back(word(arg.get()));
-  return defined ? runCmdDef(ctx, defined, std::move(words))
-                 : ctx.cmdRunner().runCmd(words);
+  const std::string commandName = defined ? name->name()
+                                         : value_ops::asString(words[0]);
+  const int status = defined ? runCmdDef(ctx, defined, std::move(words))
+                            : ctx.cmdRunner().runCmd(words);
+  if (status == 128 + SIGINT) {
+    const std::string message = "command " + commandName + " cancelled";
+    if (ctx.interrupted())
+      throw EvalContext::Interrupted{message + "; current input discarded"};
+    std::cerr << message << '\n';
+  }
+  ctx.checkInterrupt();
+  return status;
 }
 
 int OpCmd::eval(EvalContext &ctx) const {
+  ctx.checkInterrupt();
   switch (op_) {
   case BACKGROUND: {
     // The checker allows & only on a command statement. The child evaluates
@@ -275,10 +365,75 @@ int OpCmd::eval(EvalContext &ctx) const {
     ctx.cmdRunner().runInBackground([&ctx, cmd]() { return cmd->eval(ctx); });
     return 0;
   }
-  case PIPE:
-  case AND:
-  case OR:
-    break;
+  case PIPE: {
+    std::vector<std::function<int()>> stages;
+    auto collect = [&](auto &&self, const CmdNode *node) -> void {
+      const auto *op = dynamic_cast<const OpCmd *>(node);
+      if (op && op->op() == PIPE) {
+        self(self, op->arg(0));
+        self(self, op->arg(1));
+      } else {
+        stages.emplace_back([&ctx, node]() { return node->eval(ctx); });
+      }
+    };
+    collect(collect, this);
+    const int status = ctx.cmdRunner().runPipeline(stages);
+    if (status == 128 + SIGINT) {
+      if (ctx.interrupted())
+        throw EvalContext::Interrupted{"pipeline cancelled; current input discarded"};
+      std::cerr << "pipeline cancelled\n";
+    }
+    ctx.checkInterrupt();
+    return status;
+  }
+  case AND: {
+    const int status = args_[0]->eval(ctx);
+    ctx.checkInterrupt();
+    return status == 0 ? args_[1]->eval(ctx) : status;
+  }
+  case OR: {
+    const int status = args_[0]->eval(ctx);
+    ctx.checkInterrupt();
+    return status != 0 ? args_[1]->eval(ctx) : status;
+  }
   }
   throw std::logic_error("evaluation is not implemented");
+}
+
+int FileRedirCmd::eval(EvalContext &ctx) const {
+  ctx.checkInterrupt();
+  // The parser wraps successive redirects around the preceding command.
+  // Unwrap first, then prepare/apply them left to right so the last wins.
+  std::vector<const FileRedirCmd *> nodes;
+  const CmdNode *command = this;
+  while (auto *redirect = dynamic_cast<const FileRedirCmd *>(command)) {
+    nodes.push_back(redirect);
+    command = redirect->cmd();
+  }
+  std::vector<CmdRunner::Redirection> redirects;
+  for (auto it = nodes.rbegin(); it != nodes.rend(); ++it) {
+    ctx.checkInterrupt();
+    const ExprNode *file = (*it)->file();
+    const auto *name = dynamic_cast<const VarExpr *>(file);
+    const std::string path = name && !name->parenthesized() && !name->bindings()
+        ? name->name() : value_ops::asString(file->eval(ctx));
+    CmdRunner::Redirection::Mode mode;
+    switch ((*it)->type()) {
+    case INPUT: mode = CmdRunner::Redirection::INPUT; break;
+    case OUTPUT: mode = CmdRunner::Redirection::OUTPUT; break;
+    case APPEND: mode = CmdRunner::Redirection::APPEND; break;
+    default: throw std::logic_error("Unknown redirection mode");
+    }
+    redirects.push_back({mode, path});
+  }
+  const int status = ctx.cmdRunner().runRedirected(
+      redirects, [&]() { return command->eval(ctx); });
+  if (status == 128 + SIGINT) {
+    if (ctx.interrupted())
+      throw EvalContext::Interrupted{
+          "redirected command cancelled; current input discarded"};
+    std::cerr << "redirected command cancelled\n";
+  }
+  ctx.checkInterrupt();
+  return status;
 }

@@ -1,0 +1,16 @@
+(print "hello")
+(print (20 + 22))
+(print true)
+(print [1, 2, 3])
+fun greet(name)
+   (print name)
+   return 0
+end
+result = (greet "inside-function")
+cmd say()
+   (print "captured")
+end
+captured = $(say)
+(print captured)
+say > print-file
+cat < print-file

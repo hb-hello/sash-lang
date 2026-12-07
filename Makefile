@@ -26,7 +26,7 @@ else
 RUN_CXX = $(CXX)
 endif
 
-.PHONY: all test test-unit clean
+.PHONY: all test test-unit test-sigint test-redirection clean
 
 all: $(BUILD)/sashcheck
 
@@ -46,12 +46,20 @@ $(BUILD):
 test: $(BUILD)/sashcheck
 	bash tests/run-tests.sh ./$(BUILD)/sashcheck tests
 
+test-sigint: $(BUILD)/sashcheck
+	python3 tests/sigint.py ./$(BUILD)/sashcheck
+
+test-redirection: $(BUILD)/sashcheck
+	python3 tests/redirection.py ./$(BUILD)/sashcheck
+
 # Each unit test supplies main(); list its implementation dependencies here.
 $(BUILD)/tests/unit/values: src/common/Value.C
 $(BUILD)/tests/unit/value-ops: src/common/Value.C src/common/ValueOps.C
 $(BUILD)/tests/unit/undo-log: src/common/UndoLog.C
 $(BUILD)/tests/unit/bindings: src/common/UndoLog.C
 $(BUILD)/tests/unit/scopes: src/common/UndoLog.C
+$(BUILD)/tests/unit/cmd-runner: src/eval/CmdRunner.C src/eval/CmdFinder.C \
+  src/common/Value.C src/common/ValueOps.C
 $(BUILD)/tests/unit/types: src/common/UndoLog.C src/check/Type.C
 $(BUILD)/tests/unit/function-check $(BUILD)/tests/unit/function-eval $(BUILD)/tests/unit/builtins: src/common/UndoLog.C src/check/Literal.C \
   src/syntax/Ast.C src/check/Check.C src/check/CheckContext.C src/check/Type.C \

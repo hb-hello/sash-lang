@@ -1,0 +1,15 @@
+# Run from the repository root after building:
+#   ./build/sashcheck src/sash-scripts/benchmark.sash
+# Requires GNU time on PATH. Change the final call to benchmark another file.
+# The driver currently accepts a script filename but no script arguments.
+#
+# GNU time measures the new interpreter, including startup, parsing, checking,
+# and evaluation. Peak RSS is the largest individual process peak, not total
+# concurrent memory across subprocesses. Script stdout is left intact;
+# GNU time writes its report to stderr. CPU/wall times have 0.01 s precision.
+cmd benchmark(interpreter, script)
+   (print ("Benchmark: " ++ script))
+   time --format "Wall: %e s\nUser CPU: %U s\nSystem CPU: %S s\nCPU utilization: %P\nPeak RSS: %M KiB\nPage faults (major/minor): %F/%R\nContext switches (voluntary/involuntary): %w/%c\nExit status: %x" -- interpreter script
+end
+
+benchmark "./build/sashcheck" "src/sash-scripts/fib.sash"

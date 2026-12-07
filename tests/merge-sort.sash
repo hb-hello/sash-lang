@@ -1,0 +1,62 @@
+# Recursive merge sort. The fixed 257-element input below was generated
+# beforehand; negatives and duplicates exercise ordering and preservation.
+fun merge(left, right)
+   result = []
+   i = 0
+   j = 0
+   while (i < (len left) && j < (len right)) do
+      if ((at left i) <= (at right j)) then
+         (push result (at left i))
+         i = i + 1
+      else
+         (push result (at right j))
+         j = j + 1
+      fi
+   done
+   while (i < (len left)) do
+      (push result (at left i))
+      i = i + 1
+   done
+   while (j < (len right)) do
+      (push result (at right j))
+      j = j + 1
+   done
+   return result
+end
+
+fun mergeSort(values)
+   n = len values
+   if (n <= 1) then
+      return values
+   fi
+   middle = n / 2
+   left = []
+   right = []
+   i = 0
+   while (i < middle) do
+      (push left (at values i))
+      i = i + 1
+   done
+   while (i < n) do
+      (push right (at values i))
+      i = i + 1
+   done
+   return merge (mergeSort left) (mergeSort right)
+end
+
+# Base cases, already sorted, reverse order, and repeated values.
+(print (mergeSort []))
+(print (mergeSort [42]))
+(print (mergeSort [-3, -1, 0, 2, 9]))
+(print (mergeSort [9, 2, 0, -1, -3]))
+(print (mergeSort [5, -2, 5, 0, -2, 5]))
+
+# Odd length forces unequal splits. run-tests.sh checks the entire result
+# against merge-sort.out, including the multiplicity of every number.
+values = [-85, 6, -53, 2, -114, -71, -7, -40, 116, -108, -61, -54, 62, 8, -68, -26, -19, -67, -62, 65, -30, 57, -20, -20, 126, 87, 10, 86, -107, -23, -95, 64, -17, -117, 0, 52, -58, 124, -72, 40, 34, -15, -82, -70, 94, 85, -118, 48, 57, 90, 49, 40, 94, -65, -105, -88, 33, 83, 24, -12, -20, 124, 26, 89, -98, 80, -77, -41, -49, 14, -111, 98, -68, -122, 86, 6, 86, -82, 56, 77, -82, -127, -124, -103, -73, -18, 105, 82, 40, 90, 17, 41, -35, 17, -3, -63, 30, -91, 49, -110, -102, 14, -116, -81, -6, 19, 119, -9, 97, 75, -87, -69, 62, -67, -59, -31, 81, -7, 6, 25, -103, 32, 46, -95, -50, 53, -114, -65, 107, -53, -65, -44, 120, -60, 108, -56, -79, -62, 70, 31, -111, -115, 2, 4, 119, -127, -6, 22, -28, -65, -48, -69, -101, -60, 36, 90, 4, -93, 78, -96, 32, -18, -94, -36, 16, 37, -81, -18, -43, 41, 118, 96, -37, 8, -98, -68, 127, 49, 37, 27, -118, -53, -29, -127, 108, -43, 34, -107, -100, 65, -9, -63, 117, 37, 27, -78, 106, -46, -112, -16, 114, 74, 54, -27, 10, 118, 26, -122, 29, 24, 65, -97, -72, 84, 25, 63, 104, 75, -43, -23, -108, 32, -126, -120, 60, 115, 99, 43, -25, 23, 8, 42, -79, -109, 47, 38, -56, -67, 75, 17, -80, 113, 74, 30, 61, 60, 6, 86, 5, -120, 104, 50, -62, 126, 36, 107, -29]
+original = values
+sorted = mergeSort values
+(print sorted)
+(print (len sorted))
+(print (values == original))
+(print ((mergeSort sorted) == sorted))

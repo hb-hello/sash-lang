@@ -289,6 +289,7 @@ public:
   const CmdNode *cmd() const { return cmd_.get(); }
   CmdNode *cmd() { return cmd_.get(); }
   const Type *check(CheckContext &) override;
+  Value eval(EvalContext &) const override;
   void print(ostream &out, int indent = 0) const override;
 };
 
@@ -589,6 +590,7 @@ public:
   const ExprNode *file() const { return file_.get(); }
   ExprNode *file() { return file_.get(); }
   void check(CheckContext &) override;
+  int eval(EvalContext &) const override;
   void print(ostream &out, int indent = 0) const override;
 };
 

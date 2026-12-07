@@ -6,6 +6,7 @@
 
 #include <cassert>
 #include <cstdlib>
+#include <csignal>
 #include <vector>
 
 /*
@@ -24,6 +25,7 @@ private:
   // Status of the last complete command run (a command statement or
   // condition); 0 before any.
   int lastStatus_ = 0;
+  volatile std::sig_atomic_t sigint_ = 0;
 
   static const char *cmdRootDirFromEnv() {
     const char *root = std::getenv("SASH_CMD_ROOT_DIR");
@@ -31,6 +33,16 @@ private:
   }
 
 public:
+  struct Interrupted {
+    std::string message = "evaluation interrupted; current input discarded";
+  };
+  // The signal handler only sets this flag; unwinding happens in eval.
+  void requestInterrupt() noexcept { sigint_ = 1; }
+  bool interrupted() const noexcept { return sigint_ != 0; }
+  void clearInterrupt() noexcept { sigint_ = 0; }
+  void checkInterrupt() const {
+    if (interrupted()) throw Interrupted{};
+  }
   EvalContext() : cmdRunner_(cmdRootDirFromEnv()) {}
   CmdRunner &cmdRunner() { return cmdRunner_; }
   const CmdRunner &cmdRunner() const { return cmdRunner_; }

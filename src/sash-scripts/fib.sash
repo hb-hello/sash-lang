@@ -1,0 +1,9 @@
+# Deliberately recursive, without memoization: fib(30) = 832040.
+fun fib(n)
+   if (n <= 1) then
+      return n
+   fi
+   return (fib (n - 1)) + (fib (n - 2))
+end
+
+(print (fib 30))

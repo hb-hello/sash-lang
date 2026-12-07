@@ -11,9 +11,9 @@
 
 /*
  * Runs commands in child processes: the only part of eval that forks or
- * execs. It knows processes, not evaluation: the caller prepares everything
- * in the parent (evaluated words, a frame), so side effects and errors of
- * that preparation stay there. A waited-for run returns an exit status: the
+ * execs. It knows processes, not evaluation: the caller supplies prepared
+ * words or callbacks. Pipeline and background callbacks also evaluate their
+ * operands in the child. A waited-for run returns an exit status: the
  * child's own, or 128 + signal if it was killed.
  *
  * There is no job control. Background children are only remembered so that
@@ -35,6 +35,8 @@ private:
   // Waits for a started child and returns its status. Throws if waitpid
   // fails.
   int waitChild(pid_t pid);
+  int runPipelineStage(const std::vector<std::function<int()>> &stages,
+                       size_t index);
 
 public:
   // Throws std::system_error unless rootDir is an existing directory.
@@ -43,6 +45,31 @@ public:
 
   // Runs child() in a child process and waits for its status.
   int runInChild(const std::function<int()> &child);
+
+  // Starts one child; each stage starts the next stage before running its
+  // own callback. Waits for the whole chain and returns the last status.
+  // Callbacks (including argument evaluation) run in child processes.
+  int runPipeline(const std::vector<std::function<int()>> &stages);
+
+  struct Redirection {
+    enum Mode { INPUT, OUTPUT, APPEND } mode;
+    std::string path;
+  };
+  // Opens and applies redirects in source order, exclusively in a child.
+  // OUTPUT truncates; APPEND creates or appends. Open/setup failures return 1.
+  // The caller's descriptors are never modified, including on exceptions.
+  int runRedirected(const std::vector<Redirection> &redirects,
+                    const std::function<int()> &child);
+
+  struct CaptureResult {
+    std::string output;
+    int status;
+  };
+  // Drains stdout concurrently with the child, then waits for its status.
+  // Captures raw bytes; trimming belongs to the evaluator. stderr and the
+  // caller's descriptors are unchanged. Output is limited by string memory,
+  // not pipe capacity; pipe/fork/read/allocation failures throw.
+  CaptureResult capture(const std::function<int()> &child);
 
   // Runs child() in a child process with stdin from /dev/null, and does not
   // wait for it.

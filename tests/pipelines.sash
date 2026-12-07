@@ -1,0 +1,12 @@
+/bin/echo chain | /usr/bin/tr a-z A-Z | /bin/cat
+/bin/false && /bin/echo wrong
+/bin/true || /bin/echo wrong
+/bin/true && /bin/echo and
+/bin/false || /bin/echo or
+/bin/false | /bin/true && /bin/echo last-success
+/bin/true | /bin/false || /bin/echo last-failure
+/bin/false && /bin/echo wrong || /bin/echo left-associative
+cmd nested()
+   /bin/echo nested | /usr/bin/tr a-z A-Z
+end
+nested | /bin/cat
