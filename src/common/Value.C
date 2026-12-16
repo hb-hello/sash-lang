@@ -53,6 +53,13 @@ Value Value::integer(std::int64_t number) {
 
 Value Value::boolean(bool flag) { return pack(BOOL_VALUE, flag); }
 
+void Value::makeUnique() {
+  visitHeap(*this, [this](auto *mem) {
+    if (mem->shared())
+      *this = allocate(type(), mem->data());
+  });
+}
+
 Value Value::string(std::string text) {
   return allocate(STRING_VALUE, std::move(text));
 }

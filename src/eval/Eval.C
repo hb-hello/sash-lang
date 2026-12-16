@@ -151,7 +151,7 @@ Value VarExpr::eval(EvalContext &ctx) const {
   }
   case NameKind::FUNCTION:
     // A bare function name calls its bound definition with no arguments.
-    return runDef(ctx, bound, {});
+    return runDef(ctx, bound, {}, callType_);
   case NameKind::COMMAND:
     throw std::logic_error("Commands cannot be evaluated as values");
   }
@@ -165,17 +165,7 @@ Value InvocationExpr::eval(EvalContext &ctx) const {
   assert(bound->get<NameKind>() &&
          *bound->get<NameKind>() == NameKind::FUNCTION);
 
-  std::optional<ValueType> resultTag;
-  if (resultType_) {
-    const Type *type = resolve(resultType_);
-    if (type->isStr())
-      resultTag = STRING_VALUE;
-    else if (type->isList())
-      resultTag = LIST_VALUE;
-    else if (type->isDict())
-      resultTag = DICT_VALUE;
-  }
-  return runDef(ctx, bound, args_, resultTag);
+  return runDef(ctx, bound, args_, callType_);
 }
 
 Value ListExpr::eval(EvalContext &ctx) const {

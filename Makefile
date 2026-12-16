@@ -58,6 +58,7 @@ $(BUILD)/tests/unit/value-ops: src/common/Value.C src/common/ValueOps.C
 $(BUILD)/tests/unit/undo-log: src/common/UndoLog.C
 $(BUILD)/tests/unit/bindings: src/common/UndoLog.C
 $(BUILD)/tests/unit/scopes: src/common/UndoLog.C
+$(BUILD)/tests/unit/cmd-finder: src/eval/CmdFinder.C
 $(BUILD)/tests/unit/cmd-runner: src/eval/CmdRunner.C src/eval/CmdFinder.C \
   src/common/Value.C src/common/ValueOps.C
 $(BUILD)/tests/unit/types: src/common/UndoLog.C src/check/Type.C

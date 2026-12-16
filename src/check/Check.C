@@ -252,7 +252,7 @@ const Type *checkFunctionCall(CheckContext &ctx, const string &name,
   if (!result.success)
     error(loc, "'" + name + "': " +
                    result.message.value_or("built-in argument check failed"));
-  return fun->result();
+  return fun;
 }
 
 } // namespace
@@ -324,9 +324,12 @@ const Type *VarExpr::check(CheckContext &ctx) {
   case NameKind::VARIABLE:
     // A variable's type is shared by every use, never instantiated.
     return bindings->get<Scheme>()->type();
-  case NameKind::FUNCTION:
+  case NameKind::FUNCTION: {
     // A bare function name is a call with no arguments.
-    return checkFunctionCall(ctx, name_, bindings, {}, loc());
+    const Type *call = checkFunctionCall(ctx, name_, bindings, {}, loc());
+    ctx.undoLog().assign(callType_, call);
+    return call->result();
+  }
   case NameKind::COMMAND:
     error(loc(), "'" + name_ +
                      "' is a command; commands cannot be used in expressions");
@@ -392,9 +395,9 @@ const Type *InvocationExpr::check(CheckContext &ctx) {
   Bindings *bindings = callee->resolve(ctx);
   switch (*bindings->get<NameKind>()) {
   case NameKind::FUNCTION: {
-    const Type *result = checkFunctionCall(ctx, name, bindings, args_, loc());
-    ctx.undoLog().assign(resultType_, result);
-    return result;
+    const Type *call = checkFunctionCall(ctx, name, bindings, args_, loc());
+    ctx.undoLog().assign(callType_, call);
+    return call->result();
   }
   case NameKind::VARIABLE:
     error(callee->loc(), "'" + name + "' is a variable, not a function");

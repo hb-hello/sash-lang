@@ -1,0 +1,39 @@
+# Bare unknown words are literal text; parentheses request expressions.
+echo missing
+word = "value"
+echo word (word) ("literal") 1
+# Numeric text is a valid filename when its type is String.
+echo redirected > "1"
+cat < ("1")
+
+# All mutating builtins accept variables, including parenthesized variables.
+xs = [1]
+(push (xs) 2)
+(print (pop xs))
+(insert xs 0 3)
+(print (remove xs 1))
+(print xs)
+
+# Both kinds of definition are allowed directly inside either kind of body.
+fun outerFun()
+   fun innerFun()
+      return "function in function"
+   end
+   cmd innerCmd()
+      echo "command in function"
+   end
+   innerCmd
+   return innerFun
+end
+(print (outerFun))
+cmd outerCmd()
+   fun innerFun()
+      return "function in command"
+   end
+   cmd innerCmd()
+      echo "command in command"
+   end
+   echo (innerFun)
+   innerCmd
+end
+outerCmd

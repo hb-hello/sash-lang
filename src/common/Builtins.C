@@ -123,14 +123,6 @@ char character(const Value &value) {
   return static_cast<char>(static_cast<unsigned char>(code));
 }
 
-Value dictionary(Dict data) {
-  std::vector<Pair> entries;
-  entries.reserve(data.size());
-  for (const auto &entry : data)
-    entries.emplace_back(entry.first, entry.second);
-  return Value::dict(std::move(entries));
-}
-
 Value emptyContainer(ValueType type) {
   switch (type) {
   case STRING_VALUE: return Value::string("");
@@ -140,27 +132,27 @@ Value emptyContainer(ValueType type) {
   }
 }
 
-// Prepare an independent outer container before publishing it. Nested Values
-// stay shared and immutable, preserving value semantics even for self-inserts.
+// Validate and acquire inserted values before mutation. Shared containers
+// detach; exclusive ones keep their storage. Nested values remain shared.
 Value insertElement(Value &container, const Value &key, const Value &value) {
   switch (container.type()) {
   case STRING_VALUE: {
-    auto text = storage<std::string>(container);
-    text.insert(indexOf(key, text.size(), true), 1, character(value));
-    container = Value::string(std::move(text));
+    const auto index = indexOf(key, storage<std::string>(container).size(), true);
+    const char ch = character(value);
+    writableStorage<std::string>(container).insert(index, 1, ch);
     break;
   }
   case LIST_VALUE: {
-    auto list = storage<List>(container);
-    const auto index = indexOf(key, list.size(), true);
-    list.insert(list.begin() + index, value);
-    container = Value::list(std::move(list));
+    const auto index = indexOf(key, storage<List>(container).size(), true);
+    Value element = value;
+    auto &list = writableStorage<List>(container);
+    list.insert(list.begin() + index, std::move(element));
     break;
   }
   case DICT_VALUE: {
-    auto dict = storage<Dict>(container);
-    dict.insert_or_assign(key, value);
-    container = dictionary(std::move(dict));
+    Value savedKey = key, element = value;
+    writableStorage<Dict>(container).insert_or_assign(
+        std::move(savedKey), std::move(element));
     break;
   }
   default: throw std::logic_error("insert requires a container");
@@ -172,22 +164,18 @@ Value removeElement(Value &container, const Value &key) {
   Value removed = ::get(container, key);
   switch (container.type()) {
   case STRING_VALUE: {
-    auto text = storage<std::string>(container);
-    text.erase(indexOf(key, text.size(), false), 1);
-    container = Value::string(std::move(text));
+    const auto index = indexOf(key, storage<std::string>(container).size(), false);
+    writableStorage<std::string>(container).erase(index, 1);
     break;
   }
   case LIST_VALUE: {
-    auto list = storage<List>(container);
-    const auto index = indexOf(key, list.size(), false);
+    const auto index = indexOf(key, storage<List>(container).size(), false);
+    auto &list = writableStorage<List>(container);
     list.erase(list.begin() + index);
-    container = Value::list(std::move(list));
     break;
   }
   case DICT_VALUE: {
-    auto dict = storage<Dict>(container);
-    dict.erase(key);
-    container = dictionary(std::move(dict));
+    writableStorage<Dict>(container).erase(key);
     break;
   }
   default: throw std::logic_error("remove requires a container");

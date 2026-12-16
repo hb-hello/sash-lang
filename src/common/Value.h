@@ -65,6 +65,10 @@ public:
   // and equality; for duplicate keys, the last entry's value wins.
   static Value dict(std::vector<std::pair<Value, Value>> entries);
 
+  // Detach shared heap storage before mutation; exclusive storage is reused.
+  // Only the outer object is copied. Nested values retain their ownership.
+  void makeUnique();
+
   ValueType type() const noexcept {
     return static_cast<ValueType>(bits_ >> VALUE_PAYLOAD_BITS);
   }

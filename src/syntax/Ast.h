@@ -132,6 +132,7 @@ public:
 class VarExpr : public ExprNode, public Bound {
 private:
   string name_;
+  const Type *callType_ = nullptr;
 
 public:
   VarExpr(string name, const SrcLoc &loc) : ExprNode(loc), name_(move(name)) {}
@@ -196,8 +197,8 @@ class InvocationExpr : public ExprNode {
 private:
   unique_ptr<ExprNode> callee_;
   vector<unique_ptr<ExprNode>> args_;
-  // Borrowed checked result type, used for empty-container builtin results.
-  const Type *resultType_ = nullptr;
+  // Checked instantiation, including nested parameter and result types.
+  const Type *callType_ = nullptr;
 
 public:
   InvocationExpr(ExprNode *callee, vector<ExprNode *> *args, const SrcLoc &loc);

@@ -2,6 +2,7 @@
 #define SASH_AR_H
 
 #include "Value.h"
+#include "RuntimeType.h"
 
 #include <cstddef>
 #include <memory>
@@ -10,6 +11,7 @@
 // The caller owns this record; EvalContext only borrows its address.
 struct AR {
   std::unique_ptr<Value[]> vals;
+  RuntimeTypes types;
 
   explicit AR(std::size_t size) : vals(std::make_unique<Value[]>(size)) {}
 };

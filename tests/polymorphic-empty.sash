@@ -1,0 +1,39 @@
+fun flatten(xs)
+   return (concat xs)
+end
+fun relay(xs)
+   return (flatten xs)
+end
+fun again(xs, n)
+   if (n == 0) then
+      return (relay xs)
+   fi
+   return (again xs (n - 1))
+end
+s = (again [] 3) ++ "text"
+l = (again [] 3) ++ [1, 2]
+d = (again [] 3) ++ {"key": 7}
+(print s)
+(print l)
+(print (d == {"key": 7}))
+# Container types nested inside a result must survive call boundaries too.
+fun wrapped(xs)
+   return [(flatten xs)]
+end
+(print ((wrapped []) == [""]))
+(print ((wrapped []) == [[]]))
+(print ((wrapped []) == [{:}]))
+# A parameter determines the result kind even when the function returns int.
+fun measure(xs, sample)
+   return (len ((flatten xs) ++ sample))
+end
+(print (measure [] "abc"))
+(print (measure [] [1, 2]))
+(print (measure [] {"key": 1}))
+# Bare zero-argument calls also carry their checked instantiation.
+fun empty()
+   return (concat [])
+end
+(print ((empty) ++ "bare"))
+(print ((empty) ++ [3]))
+(print (((empty) ++ {"a": 1}) == {"a": 1}))

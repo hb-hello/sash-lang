@@ -123,4 +123,30 @@ int main() {
   assert(builtinMutates("insert") && builtinMutates("remove"));
   assert(builtinMutates("push") && builtinMutates("pop"));
   assert(!builtinMutates("get") && !builtinMutates("concat"));
+
+  // Unique outer allocations survive mutation. Shared ones detach once,
+  // then reuse the detached allocation on subsequent updates.
+  for (auto container : {s("a"), Value::list({i(1)}),
+                         Value::dict({{s("a"), i(1)}})}) {
+    std::vector<Value> unique;
+    // The initializer_list above owns a reference; detach it first.
+    container.makeUnique();
+    const auto originalAddress = container.payload();
+    unique.push_back(std::move(container));
+    const bool dictKind = unique[0].type() == DICT_VALUE;
+    unique.push_back(dictKind ? s("b") : i(1));
+    unique.push_back(i(65));
+    evalBuiltin("insert", unique);
+    assert(unique[0].payload() == originalAddress);
+    Value alias = unique[0];
+    evalBuiltin("insert", unique);
+    const auto detachedAddress = unique[0].payload();
+    assert(detachedAddress != originalAddress);
+    assert(alias.payload() == originalAddress);
+    evalBuiltin("insert", unique);
+    assert(unique[0].payload() == detachedAddress);
+    unique.resize(2);
+    evalBuiltin("remove", unique);
+    assert(unique[0].payload() == detachedAddress);
+  }
 }

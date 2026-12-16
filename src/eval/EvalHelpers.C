@@ -40,7 +40,7 @@ void writeSlot(EvalContext &ctx, const Bindings *bindings, Value value) {
 
 Value runDef(EvalContext &ctx, const Bindings *bindings,
              const std::vector<std::unique_ptr<ExprNode>> &arguments,
-             std::optional<ValueType> resultType) {
+             const Type *callType) {
 
   const auto *builtin = bindings->get<BuiltinDef>();
 
@@ -58,20 +58,63 @@ Value runDef(EvalContext &ctx, const Bindings *bindings,
   // Prepare the callee's storage without changing the active frame: argument
   // expressions, including nested calls, must still see the caller's locals.
   AR frame(size->size);
+  std::optional<ValueType> resultType;
+  if (callType) {
+    static const RuntimeTypes empty;
+    const auto &callerTypes = ctx.callStack().empty()
+        ? empty : ctx.callStack().back()->types;
+    // Native code never reads its frame's types, only the result's container
+    // tag. A source body reads only bindings for its own type variables.
+    if (!builtin) {
+      bindRuntimeType(bindings->get<Scheme>()->type(), callType, callerTypes,
+                      frame.types);
+    } else if (const auto result =
+                   runtimeType(resolve(callType)->result(), callerTypes);
+               result.kind == Type::CONT) {
+      if (result.args[3].kind == Type::ONE)
+        resultType = STRING_VALUE;
+      else if (result.args[2].kind == Type::ONE)
+        resultType = DICT_VALUE;
+      else if (result.args[2].kind == Type::ZERO &&
+               result.args[3].kind == Type::ZERO)
+        resultType = LIST_VALUE;
+    }
+  }
   // The checker allocates parameters first, in declaration order.
   for (std::size_t i = 0; i < arguments.size(); ++i)
     frame.vals[i] = arguments[i]->eval(ctx);
 
   if (builtin) {
-    Value result;
-    {
-      EvalContext::CallGuard call(ctx, frame);
-      result = builtin->eval(std::span<Value>(frame.vals.get(), arity), resultType);
-    }
+    const VarExpr *target = nullptr;
+    Value *borrowedSlot = nullptr;
     if (builtin->mutatesFirst) {
       assert(!arguments.empty());
-      const auto *target = dynamic_cast<const VarExpr *>(arguments[0].get());
+      target = dynamic_cast<const VarExpr *>(arguments[0].get());
       assert(target && target->bindings());
+      const auto offset = target->bindings()->get<Offset>()->offset;
+      Value &slot = offset >= 0
+          ? ctx.globals().at(static_cast<std::size_t>(offset))
+          : ctx.callStack().back()->vals[static_cast<std::size_t>(-(offset + 1))];
+      // The first argument has already been evaluated. Later arguments may
+      // have changed its variable, in which case retain that old value copy.
+      // Otherwise transfer the slot's ownership to the prepared argument so
+      // a unique container does not look shared merely because of this call.
+      if (slot.type() == frame.vals[0].type() &&
+          slot.payload() == frame.vals[0].payload()) {
+        borrowedSlot = &slot;
+        slot = Value{};
+      }
+    }
+    Value result;
+    try {
+      EvalContext::CallGuard call(ctx, frame);
+      result = builtin->eval(std::span<Value>(frame.vals.get(), arity), resultType);
+    } catch (...) {
+      if (borrowedSlot)
+        *borrowedSlot = std::move(frame.vals[0]);
+      throw;
+    }
+    if (builtin->mutatesFirst) {
       writeSlot(ctx, target->bindings(), std::move(frame.vals[0]));
     }
     return result;

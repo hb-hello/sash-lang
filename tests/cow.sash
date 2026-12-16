@@ -1,0 +1,23 @@
+# Later argument evaluation may mutate the same variable. The first
+# argument retains the value it had when it was evaluated.
+xs = [1]
+fun change()
+   (push xs 2)
+   return 3
+end
+(push xs (change))
+(print xs)
+# A dictionary key owns its value too; mutating its source must detach.
+key = [1]
+d = {key: "original"}
+(push key 2)
+(print (at d [1]))
+(print key)
+# User-function parameters remain call-by-value.
+fun grow(items)
+   (push items 4)
+   (push items 5)
+   return items
+end
+(print (grow xs))
+(print xs)

@@ -1,0 +1,11 @@
+fun flatten(xs)
+   return (concat xs)
+end
+fun fail(xs)
+   s = (flatten xs) ++ ""
+   return 1 / 0
+end
+(fail [])
+(print ((flatten []) ++ [1]))
+(print ((flatten []) ++ "recovered"))
+(print (((flatten []) ++ {"a": 1}) == {"a": 1}))

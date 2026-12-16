@@ -12,6 +12,7 @@ class Bindings;
 class CmdNode;
 class EvalContext;
 class ExprNode;
+class Type;
 
 // Internal control flow: unwinds blocks to the nearest function invocation.
 // The owning Value survives destruction of the callee's activation record.
@@ -27,7 +28,7 @@ void writeSlot(EvalContext &ctx, const Bindings *bindings, Value value);
 // Builtin write-back happens after its call guard restores the caller.
 Value runDef(EvalContext &ctx, const Bindings *bindings,
              const std::vector<std::unique_ptr<ExprNode>> &arguments,
-             std::optional<ValueType> resultType = std::nullopt);
+             const Type *callType = nullptr);
 
 // Run a user-defined command with its already evaluated argument words. The
 // frame is built here, in the caller's process: the named parameters take

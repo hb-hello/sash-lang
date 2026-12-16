@@ -1,0 +1,5 @@
+if (true) then
+   cmd f()
+      echo invalid
+   end
+fi

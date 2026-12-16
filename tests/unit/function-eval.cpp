@@ -9,6 +9,16 @@
 #include <vector>
 
 static VarExpr *var(const string &name) { return new VarExpr(name, {}); }
+struct ObservedVar : VarExpr {
+  std::vector<std::uint64_t> &addresses;
+  ObservedVar(const string &name, std::vector<std::uint64_t> &out)
+      : VarExpr(name, {}), addresses(out) {}
+  Value eval(EvalContext &ctx) const override {
+    Value value = VarExpr::eval(ctx);
+    addresses.push_back(value.payload());
+    return value;
+  }
+};
 static ValueExpr *integer(long n) { return new ValueExpr(Literal(n), {}); }
 static ValueExpr *text(const string &s) { return new ValueExpr(Literal(s), {}); }
 static OpExpr *op(OpExpr::OpCode code, ExprNode *a, ExprNode *b) {
@@ -188,6 +198,19 @@ int main() {
   run(block({assign("emptyText", op(OpExpr::CONCAT,
       call("concat", {new ListExpr(nullptr, {})}), text("")))}));
   assert(global("emptyText") == Value::string(""));
+
+  // Passing a writable variable to a builtin must not itself force a copy.
+  // Local containers have no global rollback snapshot retaining ownership.
+  std::vector<std::uint64_t> addresses;
+  run(block({def("growUnique", {}, block({
+      assign("localList", new ListExpr(nullptr, {})),
+      discard(call("push", {new ObservedVar("localList", addresses), integer(1)})),
+      discard(call("push", {new ObservedVar("localList", addresses), integer(2)})),
+      ret(new ObservedVar("localList", addresses))})),
+      assign("uniqueResult", call("growUnique"))}));
+  assert(addresses.size() == 3 && addresses[0] == addresses[1] &&
+         addresses[1] == addresses[2]);
+  assert(global("uniqueResult") == Value::list({Value::integer(1), Value::integer(2)}));
 
   // A call remains bound to its original definition across redefinitions.
   run(block({def("version", {}, block({ret(integer(1))})),

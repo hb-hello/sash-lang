@@ -21,6 +21,11 @@ template <class T> const T &storage(const Value &v) {
   return memory<T>(v)->data();
 }
 
+template <class T> T &writableStorage(Value &v) {
+  v.makeUnique();
+  return memory<T>(v)->writable();
+}
+
 inline std::int64_t integer(const Value &v) {
   const auto bits = v.payload();
   return (bits & (std::uint64_t{1} << 60))

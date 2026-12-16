@@ -4,17 +4,148 @@
 #include <cerrno>
 #include <climits>
 #include <cstdlib>
+#include <filesystem>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 
 #include <fcntl.h>
 #include <linux/openat2.h>
+#include <sys/inotify.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
-// Command name -> file path, filled by buildCmdTable.
-static std::unordered_map<std::string, std::string> cmdTable;
+namespace {
+std::string currentPath() {
+  const char *env = std::getenv("PATH");
+  return env ? env : "/bin:/usr/bin";
+}
+
+std::vector<std::string> pathDirectories(const std::string &path) {
+  std::vector<std::string> dirs;
+  std::size_t begin = 0;
+  while (true) {
+    const auto end = std::min(path.find(':', begin), path.size());
+    dirs.push_back(end == begin ? "." : path.substr(begin, end - begin));
+    if (end == path.size()) return dirs;
+    begin = end + 1;
+  }
+}
+
+class CommandCache {
+  struct Watch {
+    bool allEntries = false;
+    std::unordered_set<std::string> children;
+  };
+  int fd_ = -1;
+  pid_t owner_ = 0;
+  std::string path_;
+  bool complete_ = false;
+  std::unordered_map<int, Watch> watches_;
+
+  void watch(const std::filesystem::path &dir, const std::string &child = "") {
+    constexpr auto events = IN_CREATE | IN_DELETE | IN_MOVED_FROM |
+        IN_MOVED_TO | IN_ATTRIB | IN_MODIFY | IN_CLOSE_WRITE |
+        IN_DELETE_SELF | IN_MOVE_SELF | IN_ONLYDIR;
+    const int wd = inotify_add_watch(fd_, dir.c_str(), events);
+    if (wd < 0) {
+      // Missing components are covered by the ancestor watches below, so
+      // an optional ~/bin need not disable the cache. A dangling symlink
+      // may gain a target elsewhere, without an event in those ancestors.
+      if (errno == ENOENT || errno == ENOTDIR) {
+        std::error_code error;
+        if (std::filesystem::is_symlink(std::filesystem::symlink_status(dir, error)))
+          complete_ = false;
+      } else {
+        // Permission errors and exhausted watch limits must not hide new
+        // executables: use fresh searches until monitoring is available.
+        complete_ = false;
+      }
+      return;
+    }
+    auto &entry = watches_[wd];
+    if (child.empty()) entry.allEntries = true;
+    else entry.children.insert(child);
+  }
+
+  void rebuild(const std::string &path) {
+    invalidate();
+    owner_ = getpid();
+    path_ = path;
+    fd_ = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    if (fd_ < 0) return;
+    complete_ = true;
+    for (const auto &dir : pathDirectories(path)) {
+      std::error_code error;
+      auto name = std::filesystem::absolute(dir, error);
+      if (error) {
+        complete_ = false;
+        continue;
+      }
+      watch(name);
+      // Watch path components as well: replacing a directory or retargeting
+      // a symlink need not send an event to the old target directory.
+      // Filter these watches by child name, so unrelated ancestor changes
+      // (for example other files in /tmp) do not evict the command cache.
+      while (name.has_relative_path()) {
+        auto parent = name.parent_path();
+        watch(parent, name.filename().string());
+        name = std::move(parent);
+      }
+    }
+  }
+
+  bool changed() {
+    alignas(inotify_event) char buffer[16384];
+    for (;;) {
+      const auto count = read(fd_, buffer, sizeof buffer);
+      if (count < 0) {
+        if (errno == EINTR) continue;
+        return errno != EAGAIN;
+      }
+      if (count == 0) return true;
+      for (std::size_t offset = 0; offset < static_cast<std::size_t>(count);) {
+        const auto *event = reinterpret_cast<const inotify_event *>(buffer + offset);
+        // Overflow, lost watches and directory metadata changes all require
+        // a fresh instance and cache. Rebuilding also discards pending events.
+        if (event->mask & (IN_Q_OVERFLOW | IN_IGNORED | IN_UNMOUNT) || !event->len)
+          return true;
+        auto found = watches_.find(event->wd);
+        if (found == watches_.end() || found->second.allEntries ||
+            found->second.children.contains(event->name))
+          return true;
+        offset += sizeof(inotify_event) + event->len;
+      }
+    }
+  }
+
+public:
+  std::unordered_map<std::string, std::string> commands;
+  ~CommandCache() { if (fd_ >= 0) close(fd_); }
+
+  void invalidate() {
+    commands.clear();
+    watches_.clear();
+    if (fd_ >= 0) close(fd_);
+    fd_ = -1;
+    complete_ = false;
+  }
+
+  void refresh() {
+    const auto path = currentPath();
+    // fork shares the inotify queue. Give each interpreter child its own
+    // instance before reading, so it cannot consume the parent's events.
+    if (owner_ != getpid() || path_ != path || !complete_ || changed())
+      rebuild(path);
+  }
+};
+
+CommandCache &commandCache() {
+  static CommandCache cache;
+  return cache;
+}
+} // namespace
 
 // Whether path names a regular file the shell may execute.
 static bool isExecutable(const std::string &path) {
@@ -45,40 +176,39 @@ static std::string searchPath(const std::string &name) {
 }
 
 void buildCmdTable(const std::vector<std::string> &names) {
+  auto &cache = commandCache();
+  cache.refresh();
   for (const auto &name : names) {
     std::string found = searchPath(name);
     if (!found.empty())
-      cmdTable[name] = std::move(found);
+      cache.commands[name] = std::move(found);
+    else
+      cache.commands.erase(name);
   }
 }
 
 void workingDirChanged() {
-  const char *env = std::getenv("PATH");
-  const std::string_view path = env ? env : "/bin:/usr/bin";
-  std::size_t begin = 0;
-  while (true) {
-    const std::size_t end = std::min(path.find(':', begin), path.size());
-    if (end == begin || path[begin] != '/') {
-      cmdTable.clear();
+  for (const auto &dir : pathDirectories(currentPath())) {
+    if (dir.front() != '/') {
+      commandCache().invalidate();
       return;
     }
-    if (end == path.size())
-      return;
-    begin = end + 1;
   }
 }
 
 CmdTarget findCmd(const std::string &root, const std::string &name) {
   using Kind = CmdTarget::Kind;
   if (name.find('/') == std::string::npos) {
-    // A missing entry, or a stale one whose file is gone, is searched for
-    // again; only a name that PATH still does not provide fails.
-    auto entry = cmdTable.find(name);
-    if (entry == cmdTable.end() || !isExecutable(entry->second)) {
-      buildCmdTable({name});
-      entry = cmdTable.find(name);
-      if (entry == cmdTable.end() || !isExecutable(entry->second))
+    auto &cache = commandCache();
+    cache.refresh();
+    auto entry = cache.commands.find(name);
+    if (entry == cache.commands.end() || !isExecutable(entry->second)) {
+      std::string found = searchPath(name);
+      if (found.empty()) {
+        cache.commands.erase(name);
         return {Kind::SEARCH, {}, ENOENT};
+      }
+      entry = cache.commands.insert_or_assign(name, std::move(found)).first;
     }
     return {Kind::SEARCH, entry->second};
   }

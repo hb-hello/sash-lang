@@ -40,9 +40,26 @@ for input in "$test_dir/definitions.sash" "$test_dir"/interactive*.sash; do
 done
 
 for input in "$test_dir"/errors/*.sash; do
-   if (cd "$scratch" && "$program" "$input") >/dev/null 2>&1; then
+   if (cd "$scratch" && "$program" "$input") \
+       > "$scratch/error.out" 2> "$scratch/error.err"; then
       printf '%s should be rejected\n' "${input##*/}" >&2
       exit 1
+   fi
+   # Optional .err files specify diagnostic fragments for checker failures.
+   # A runtime failure or syntax error must not satisfy these regressions.
+   if [[ -f ${input%.sash}.err ]]; then
+      diagnostic=$(< "$scratch/error.err")
+      while IFS= read -r expected || [[ -n $expected ]]; do
+         if [[ $diagnostic != *"$expected"* ]]; then
+            printf '%s: missing diagnostic: %s\n' "${input##*/}" "$expected" >&2
+            cat "$scratch/error.err" >&2
+            exit 1
+         fi
+      done < "${input%.sash}.err"
+      if [[ -s $scratch/error.out ]]; then
+         printf '%s produced output before checker rejection\n' "${input##*/}" >&2
+         exit 1
+      fi
    fi
    printf '%s rejected as expected\n' "${input##*/}"
 done
